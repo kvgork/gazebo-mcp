@@ -15,17 +15,10 @@ name-level parity here; curated array-item fidelity is covered by
 ``test_p3_schema_fidelity.py``.
 """
 
-import sys
-from pathlib import Path
-
 import anyio
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-from gz_mcp_server.server.registry import build_registry
-from gz_mcp_server.server.app import build_app
+from gazebo_mcp.server.app import build_app
+from gazebo_mcp.server.registry import build_registry
 
 EXPECTED_TOOL_COUNT = 69
 

@@ -16,14 +16,13 @@ Example:
     ...     return result
 """
 
-import time
 import functools
-import sys
-from typing import Callable, Any
-from .metrics import get_metrics_collector
-from .logger import get_logger
-from .operation_result import OperationResult
+import time
+from collections.abc import Callable
 
+from .logger import get_logger
+from .metrics import get_metrics_collector
+from .operation_result import OperationResult
 
 _logger = get_logger("profiler")
 
@@ -175,8 +174,9 @@ def _get_memory_usage() -> float:
         Memory usage in megabytes
     """
     try:
-        import psutil
         import os
+
+        import psutil
         process = psutil.Process(os.getpid())
         return process.memory_info().rss / 1024 / 1024  # Convert to MB
     except ImportError:

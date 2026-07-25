@@ -9,24 +9,16 @@ Tests all 5 model management functions:
 - set_model_state
 """
 
-import pytest
-from unittest.mock import Mock, patch, MagicMock
-from datetime import datetime
+from unittest.mock import Mock, patch
 
-import sys
-from pathlib import Path
+import pytest
 
 # Add src to path:
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-from gazebo_mcp.tools import model_management
-from gazebo_mcp.tools import _bridge_helper
+from gazebo_mcp.tools import _bridge_helper, model_management
 from gazebo_mcp.utils.exceptions import (
-    InvalidParameterError,
-    ROS2NotConnectedError,
     GazeboMCPError,
-    ModelNotFoundError
+    ModelNotFoundError,
+    ROS2NotConnectedError,
 )
 
 

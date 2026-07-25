@@ -10,17 +10,9 @@ Exposes Gazebo model management tools as MCP tools:
 - apply_force: Apply force/torque to a model
 """
 
-import sys
-from pathlib import Path
-from typing import List
-
-# Add project root to path:
-PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
+from gazebo_mcp.server.mcp_tool import MCPTool
 from gazebo_mcp.tools import model_management
 from gazebo_mcp.utils import OperationResult
-from gz_mcp_server.server.mcp_tool import MCPTool
 
 
 def spawn_model_wrapper(
@@ -120,7 +112,7 @@ def list_models_wrapper(response_format: str = "filtered") -> OperationResult:
     return model_management.list_models(response_format=response_format, world="default")
 
 
-def get_tools() -> List[MCPTool]:
+def get_tools() -> list[MCPTool]:
     """Get MCP tools for model management."""
     return [
         MCPTool(

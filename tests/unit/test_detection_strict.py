@@ -10,8 +10,8 @@ live Gazebo (a stub node reports zero services; no gz process is running in CI).
 
 import pytest
 
-from gazebo_mcp.bridge.detection import GazeboDetector
 from gazebo_mcp.bridge.config import GazeboBackend
+from gazebo_mcp.bridge.detection import GazeboDetector
 from gazebo_mcp.utils.exceptions import GazeboNotRunningError
 
 

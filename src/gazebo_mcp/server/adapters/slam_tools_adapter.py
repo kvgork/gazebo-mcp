@@ -10,19 +10,11 @@ Exposes Gazebo SLAM & mapping tools as MCP tools:
 - detect_loop_closure: Detect loop closures in the SLAM session
 """
 
-import sys
-from pathlib import Path
-from typing import List
-
-# Add project root to path:
-PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
+from gazebo_mcp.server.mcp_tool import MCPTool
 from gazebo_mcp.tools import slam_tools
-from gz_mcp_server.server.mcp_tool import MCPTool
 
 
-def get_tools() -> List[MCPTool]:
+def get_tools() -> list[MCPTool]:
     """Get MCP tools for SLAM and mapping operations."""
     return [
         MCPTool(

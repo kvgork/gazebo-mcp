@@ -42,17 +42,12 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import time
-from pathlib import Path
 
 import pytest
 
 pytestmark = pytest.mark.gazebo
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 WORLD_FILE = "sensors.sdf"      # stock gz-sim8 world; non-render imu/altimeter/etc.
 EXPECT_TOPIC = "/imu"           # published by sensors.sdf; small binary Imu msg
@@ -116,7 +111,7 @@ def live_http_server():
     bh._bridge_node = None
     bh._connection_manager = None
 
-    from gz_mcp_server.server.app import build_app
+    from gazebo_mcp.server.app import build_app
     from tests.integration.test_p3_http import _UvicornServer
 
     srv_cm = _UvicornServer(build_app().streamable_http_app())

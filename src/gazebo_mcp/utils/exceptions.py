@@ -7,7 +7,6 @@ ROS2, Gazebo, and MCP-specific errors.
 Based on best practices from claude/skills/*/operations.py
 """
 
-from typing import Optional, List
 
 
 class GazeboMCPError(Exception):
@@ -26,9 +25,9 @@ class GazeboMCPError(Exception):
     def __init__(
         self,
         message: str,
-        error_code: Optional[str] = None,
-        suggestions: Optional[List[str]] = None,
-        example_fix: Optional[str] = None
+        error_code: str | None = None,
+        suggestions: list[str] | None = None,
+        example_fix: str | None = None
     ):
         self.message = message
         self.error_code = error_code or "UNKNOWN_ERROR"
@@ -60,7 +59,7 @@ class ActuationBoundsExceeded(GazeboMCPError):
     to the base initialiser.
     """
 
-    def __init__(self, message: str, details: Optional[dict] = None):
+    def __init__(self, message: str, details: dict | None = None):
         self.details = details or {}
         super().__init__(message, error_code="ACTUATION_BOUNDS_EXCEEDED")
 
@@ -113,7 +112,7 @@ class ROS2NodeError(ROS2Error):
             message=f"ROS2 node '{node_name}' error: {details}",
             error_code="ROS2_NODE_ERROR",
             suggestions=[
-                f"Check node status: ros2 node list",
+                "Check node status: ros2 node list",
                 f"Check node info: ros2 node info /{node_name}",
                 "Check ROS2 logs for details"
             ]
@@ -129,7 +128,7 @@ class ROS2TopicError(ROS2Error):
             error_code="ROS2_TOPIC_ERROR",
             suggestions=[
                 f"Check topic: ros2 topic info {topic_name}",
-                f"List topics: ros2 topic list",
+                "List topics: ros2 topic list",
                 f"Echo topic: ros2 topic echo {topic_name}"
             ]
         )
@@ -143,7 +142,7 @@ class ROS2ServiceError(ROS2Error):
             message=f"ROS2 service '{service_name}' error: {details}",
             error_code="ROS2_SERVICE_ERROR",
             suggestions=[
-                f"Check service: ros2 service list",
+                "Check service: ros2 service list",
                 f"Service type: ros2 service type {service_name}",
                 "Ensure Gazebo is running"
             ]
@@ -240,7 +239,7 @@ class ModelNotFoundError(ModelError):
                 "Check GAZEBO_MODEL_PATH environment variable",
                 "Download model from gazebosim.org"
             ],
-            example_fix=f'# Use a standard model:\nspawn_model("turtlebot3_burger", x=0, y=0)'
+            example_fix='# Use a standard model:\nspawn_model("turtlebot3_burger", x=0, y=0)'
         )
 
 
@@ -330,7 +329,7 @@ class SensorDataUnavailableError(SensorError):
 class SensorTypeInvalidError(SensorError):
     """Invalid sensor type."""
 
-    def __init__(self, sensor_type: str, valid_types: List[str]):
+    def __init__(self, sensor_type: str, valid_types: list[str]):
         super().__init__(
             message=f"Invalid sensor type '{sensor_type}'",
             error_code="SENSOR_TYPE_INVALID",
@@ -382,7 +381,7 @@ class WorldSaveError(WorldError):
 class WorldInvalidError(WorldError):
     """World file is invalid."""
 
-    def __init__(self, world_name: str, validation_errors: List[str]):
+    def __init__(self, world_name: str, validation_errors: list[str]):
         errors_str = "\n  - ".join(validation_errors)
         super().__init__(
             message=f"World '{world_name}' is invalid:\n  - {errors_str}",

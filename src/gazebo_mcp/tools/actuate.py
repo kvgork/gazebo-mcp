@@ -4,7 +4,7 @@ Lean actuation tools (P1).
 Framework-agnostic async functions that wrap the GazeboBridgeNode actuation
 surface (``apply_wrench_topic`` / ``clear_wrench`` / ``command_joint`` /
 ``command_joint_trajectory``) and return a structured ``OperationResult``. The
-FastMCP app (``gz_mcp_server.server.app``) delegates its ``@mcp.tool`` actuate_*
+FastMCP app (``gazebo_mcp.server.app``) delegates its ``@mcp.tool`` actuate_*
 functions to these.
 
 The bridge node's actuation methods are ``async`` (passthrough to the adapter),

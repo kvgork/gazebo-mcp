@@ -16,15 +16,9 @@ singleton per-test so each test runs against a fresh empty mock world.
 """
 
 import base64
-import sys
-from pathlib import Path
 
 import anyio
 import pytest
-
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from gazebo_mcp.tools import param as param_tools
 from gazebo_mcp.tools import sensor as sensor_tools

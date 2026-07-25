@@ -4,14 +4,9 @@ Pytest configuration and fixtures for Gazebo MCP tests.
 Provides common fixtures for testing with/without Gazebo and ROS2.
 """
 
-import pytest
-import sys
-from pathlib import Path
+import importlib.util
 
-# Add project root to path:
-PROJECT_ROOT = Path(__file__).parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-sys.path.insert(0, str(PROJECT_ROOT))
+import pytest
 
 
 def pytest_addoption(parser):
@@ -81,8 +76,4 @@ def gazebo_available():
 @pytest.fixture
 def ros2_available():
     """Check if ROS2 is available (without importing rclpy at module level)."""
-    try:
-        import rclpy
-        return True
-    except (ImportError, ModuleNotFoundError):
-        return False
+    return importlib.util.find_spec("rclpy") is not None

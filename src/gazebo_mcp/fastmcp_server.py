@@ -2,7 +2,7 @@
 FastMCP Gazebo MCP server entry point (P0-B + P3).
 
 Provides the ``main()`` referenced by the ``gazebo-mcp-fastmcp`` console script.
-Runs the unified FastMCP app (``gz_mcp_server.server.app``) serving the 19 lean
+Runs the unified FastMCP app (``gazebo_mcp.server.app``) serving the 19 lean
 ``world_*`` / ``scene_*`` / ``sensor_*`` / ... tools **plus** the curated legacy
 tools (P3 unification) and the ``gz://sensor/{name}`` resources.
 
@@ -19,8 +19,6 @@ Host/port are applied to FastMCP via ``mcp.settings.host`` / ``mcp.settings.port
 """
 
 import argparse
-import sys
-from pathlib import Path
 
 from gazebo_mcp.utils.logger import get_logger
 
@@ -36,7 +34,7 @@ DEFAULT_HTTP_PORT = 8931
 def _build_parser() -> argparse.ArgumentParser:
     """Build the CLI parser. ``--stdio`` is the default transport."""
     parser = argparse.ArgumentParser(
-        prog="gazebo-mcp-fastmcp",
+        prog="gazebo-mcp-server",
         description="Unified FastMCP Gazebo MCP server (lean + legacy tools + resources).",
     )
     transport = parser.add_mutually_exclusive_group()
@@ -71,14 +69,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None):
     """Run the unified FastMCP Gazebo MCP server (stdio by default)."""
-    # Add the repo root to path so the top-level gz_mcp_server package resolves
-    # (mirrors gazebo_mcp.sdk_server.main).
-    repo_root = Path(__file__).parents[2]
-    sys.path.insert(0, str(repo_root))
-
     args = _build_parser().parse_args(argv)
 
-    from gz_mcp_server.server.app import build_app
+    # Imported lazily so ``--help`` does not pay for building the tool registry.
+    # ``gazebo_mcp.server`` ships inside this package, so no path fixup is needed.
+    from gazebo_mcp.server.app import build_app
 
     mcp = build_app()
 

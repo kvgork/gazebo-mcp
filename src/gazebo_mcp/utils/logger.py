@@ -12,15 +12,13 @@ Features:
 - Performance tracking (timing operations)
 """
 
+import json
 import logging
 import sys
-import json
 import time
-from typing import Optional, Dict, Any
-from pathlib import Path
-from datetime import datetime
 from contextlib import contextmanager
-
+from datetime import datetime
+from pathlib import Path
 
 # Configure root logger:
 logging.basicConfig(
@@ -55,7 +53,7 @@ class GazeboMCPLogger:
         name: str,
         log_level: int = logging.INFO,
         json_format: bool = False,
-        log_file: Optional[str] = None
+        log_file: str | None = None
     ):
         """
         Initialize logger.
@@ -214,14 +212,14 @@ class JSONFormatter(logging.Formatter):
 
 
 # Global logger registry:
-_loggers: Dict[str, GazeboMCPLogger] = {}
+_loggers: dict[str, GazeboMCPLogger] = {}
 
 
 def get_logger(
     name: str,
-    log_level: Optional[int] = None,
+    log_level: int | None = None,
     json_format: bool = False,
-    log_file: Optional[str] = None
+    log_file: str | None = None
 ) -> GazeboMCPLogger:
     """
     Get or create a logger instance.
@@ -333,7 +331,7 @@ if __name__ == "__main__":
     # Error logging:
     try:
         raise ValueError("Test error")
-    except Exception as e:
+    except Exception:
         logger.exception("Operation failed", operation="test")
 
     # JSON formatting:

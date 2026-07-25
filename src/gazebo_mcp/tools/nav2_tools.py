@@ -7,21 +7,18 @@ waypoint missions, and planning coverage paths. All tools operate in a
 deterministic mock mode so they are useful without a live Gazebo/Nav2 stack.
 """
 
-from typing import Dict, Any, List, Optional
-from datetime import datetime, timezone
 import math
+from datetime import datetime, timezone
 
+from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboMCPError
+from gazebo_mcp.utils.logger import get_logger
 from gazebo_mcp.utils.validators import (
     validate_entity_name,
-    validate_positive,
-    validate_non_negative,
-    validate_response_format,
     validate_position,
+    validate_positive,
 )
-from gazebo_mcp.utils.logger import get_logger
-from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
 
 __all__ = [
     "initialize_nav2",
@@ -40,8 +37,8 @@ _logger = get_logger("nav2_tools")
 
 # Module-level state dicts:
 _nav2_state: dict = {"active": False}
-_nav_goals: Dict[str, dict] = {}
-_paths: Dict[str, dict] = {}
+_nav_goals: dict[str, dict] = {}
+_paths: dict[str, dict] = {}
 _costmaps: dict = {}
 
 # Valid enum sets:
@@ -109,7 +106,7 @@ def initialize_nav2(
         _nav2_state["initialized_at"] = _now()
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real Nav2 bring-up not implemented; returning mock lifecycle state",
                 robot=robot,
@@ -204,7 +201,7 @@ def send_nav_goal(
         _nav2_state["active_goal"] = goal_id
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real Nav2 goal dispatch not implemented; returning mock acceptance",
                 goal_id=goal_id,
@@ -274,7 +271,7 @@ def cancel_nav_goal(
             _nav2_state["active_goal"] = None
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real Nav2 goal cancel not implemented; returning mock cancellation",
                 goal_id=cancelled,
@@ -338,7 +335,7 @@ def get_nav_status(response_format: str = "concise") -> OperationResult:
             obstacles_detected = 0
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real Nav2 status query not implemented; returning mock status"
             )
@@ -458,7 +455,7 @@ def plan_path(
         _paths[path_id] = path
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real Nav2 path planning not implemented; returning mock path",
                 path_id=path_id,
@@ -560,7 +557,7 @@ def visualize_path(
         }
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real path marker publishing not implemented; returning mock markers",
                 path_id=path_id,
@@ -647,7 +644,7 @@ def create_occupancy_map(
         }
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real occupancy map generation not implemented; returning mock map",
                 world=world,
@@ -745,7 +742,7 @@ def update_costmap(
         _costmaps.setdefault("applied_updates", []).extend(applied)
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real costmap update not implemented; recorded mock updates",
                 count=len(applied),
@@ -832,7 +829,7 @@ def follow_waypoints(
         _nav2_state.setdefault("missions", {})[mission_id] = mission
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real waypoint follower not implemented; returning mock mission",
                 mission_id=mission_id,
@@ -940,7 +937,7 @@ def plan_coverage_path(
         coverage_pct = 95.0
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real coverage planning not implemented; returning mock coverage path",
                 algorithm=algorithm,

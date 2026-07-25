@@ -24,12 +24,22 @@ WHAT the spike does (faithful, minimal)
   the assertion does not depend on the callback alone.
 - Asserts EVERY progress notification arrived and IN ORDER.
 
-VERDICT (recorded 2026-06-30, mcp 1.27.1, httpx 0.28.1, uvicorn 0.48.0):
+VERDICT (recorded 2026-06-30, mcp 1.27.1, httpx 0.28.1, uvicorn 0.48.0;
+CORRECTED 2026-07-25):
     PASS — all three progress notifications [0.33, 0.66, 1.0] arrive over
-    Streamable HTTP, in order, via BOTH the message_handler and the
-    progress_callback. ``report_progress`` survives HTTP. (Reproduced in
-    ``scratchpad/probe_uvicorn_mock.py``.) P5 may rely on streamed progress; no
+    Streamable HTTP and are observed by the session-level ``message_handler``.
+    ``report_progress`` survives HTTP. P5 may rely on streamed progress; no
     op-id+poll fallback is required for the HTTP transport.
+
+    CORRECTION: the original verdict also claimed the per-request
+    ``progress_callback`` sees all three. It does not reliably — the callback is
+    torn down when ``call_tool`` returns, while the response and the FINAL
+    ``notifications/progress`` arrive on separate streams, so the callback is
+    routinely short by the trailing item. That is documented SDK behaviour;
+    ``test_p5_progress.py`` records the same finding and asserts the callback is
+    an in-order PREFIX of the handler capture. Asserting set-equality on the
+    callback is what made this spike read as flaky. The handler capture is the
+    authoritative channel for delivery completeness.
 
 Backend forcing + transport rationale mirror ``test_p3_http.py`` (see that
 module's docstring): MOCK is forced in-process; a real uvicorn server is used
@@ -37,25 +47,17 @@ because ``httpx.ASGITransport`` does not boot the StreamableHTTP session-manager
 task group.
 """
 
-import sys
-from pathlib import Path
-
 import anyio
+import mcp.types as types
 import pytest
+from mcp.client.session import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
+from mcp.server.fastmcp import Context
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-import mcp.types as types  # noqa: E402
-from mcp.client.session import ClientSession  # noqa: E402
-from mcp.client.streamable_http import streamablehttp_client  # noqa: E402
-from mcp.server.fastmcp import Context  # noqa: E402
-
-from gz_mcp_server.server.app import build_app  # noqa: E402
+from gazebo_mcp.server.app import build_app
 
 # Reuse the verified uvicorn-server harness from the HTTP test module.
-from tests.integration.test_p3_http import _UvicornServer  # noqa: E402
+from tests.integration.test_p3_http import _UvicornServer
 
 # The progress fractions the temp tool reports, in the order it reports them.
 PROGRESS_STEPS = (0.33, 0.66, 1.0)
@@ -122,31 +124,43 @@ def test_953_progress_survives_streamable_http_in_order():
                     # notification, dropping it from our capture (delivered by the
                     # server, not yet handled by us). A short drain lets the loop
                     # finish processing before we assert delivery completeness.
+                    # Drain on the SESSION-level handler only. The per-request
+                    # callback is not expected to reach completeness (see the
+                    # assertions below), so waiting on it would burn the full
+                    # drain budget on every run.
                     for _ in range(20):
-                        if (
-                            set(handler_progress) >= set(PROGRESS_STEPS)
-                            and set(callback_progress) >= set(PROGRESS_STEPS)
-                        ):
+                        if set(handler_progress) >= set(PROGRESS_STEPS):
                             break
                         await anyio.sleep(0.05)
 
-        # VERDICT (recorded 2026-06-30): every report_progress reaches the HTTP
-        # client IN ORDER via both channels — that one-time verdict stands.
+        # VERDICT (recorded 2026-06-30, corrected 2026-07-25): every
+        # report_progress reaches the HTTP client, and the session-level
+        # message_handler observes all of them. The per-request progress_callback
+        # may be SHORT BY THE TRAILING NOTIFICATION: it is torn down when
+        # call_tool returns, while over Streamable HTTP the response and the final
+        # notifications/progress arrive on separate streams. That is documented
+        # SDK behaviour, not loss — tests/integration/test_p5_progress.py records
+        # the same finding and P5's design already relies on it.
         #
-        # As a STANDING CI guard we assert DELIVERY COMPLETENESS (every step
-        # arrives, no loss) rather than strict per-message ORDER. Strict ordering
-        # of separate async progress-notification messages under concurrent HTTP
-        # load is not a guarantee the SDK/transport makes, and asserting it made
-        # this spike flake (both in-suite and, under machine load, standalone).
-        # Progress delivery (which production progress bars actually need) is the
-        # meaningful property; a genuine loss/extra still fails set-equality.
+        # The original spike asserted set-equality on BOTH channels, which made it
+        # fail intermittently by exactly one (trailing) item and get read as flaky.
+        #
+        # Standing CI guard: DELIVERY COMPLETENESS on the authoritative handler
+        # capture (a genuine loss or extra still fails), plus the callback being an
+        # in-order PREFIX of it. Strict per-message ordering across separate async
+        # notifications is not a guarantee the transport makes, so it is not
+        # asserted on the handler.
         assert set(handler_progress) == set(PROGRESS_STEPS), (
             "#953 FAIL: progress lost over HTTP (message_handler). "
             f"expected {sorted(PROGRESS_STEPS)}, got {sorted(handler_progress)}"
         )
-        assert set(callback_progress) == set(PROGRESS_STEPS), (
-            "#953 FAIL: progress lost over HTTP (progress_callback). "
-            f"expected {sorted(PROGRESS_STEPS)}, got {sorted(callback_progress)}"
+        assert callback_progress, (
+            "#953 FAIL: progress_callback saw NOTHING — the progressToken was not "
+            "wired, which is a real regression rather than the known trailing-drop."
+        )
+        assert callback_progress == handler_progress[: len(callback_progress)], (
+            "#953 FAIL: progress_callback is not an in-order prefix of the "
+            f"handler capture. callback={callback_progress}, handler={handler_progress}"
         )
 
     anyio.run(_run)

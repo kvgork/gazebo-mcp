@@ -23,12 +23,12 @@ clock so tests are deterministic.
 
 import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Dict, Optional, Tuple
 
 from .exceptions import ActuationBoundsExceeded
 
-Vector3 = Tuple[float, float, float]
+Vector3 = tuple[float, float, float]
 
 
 @dataclass
@@ -119,7 +119,7 @@ def enforce_wrench(
     duration: float,
     persistent: bool,
     cfg: BoundsConfig,
-) -> Tuple[Vector3, Vector3]:
+) -> tuple[Vector3, Vector3]:
     """Bound a wrench to its configured magnitude caps.
 
     Scales the force vector to ``cfg.max_force_n`` and the torque vector to
@@ -354,7 +354,7 @@ class RateLimiter:
         self._hz = float(hz)
         self._now = now_fn
         self._min_interval = (1.0 / self._hz) if self._hz > 0 else 0.0
-        self._last: Dict[str, float] = {}
+        self._last: dict[str, float] = {}
 
     def allow(self, entity: str) -> bool:
         if self._hz <= 0:

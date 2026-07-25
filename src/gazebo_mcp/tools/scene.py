@@ -4,7 +4,7 @@ Lean scene/entity tools (P0-B).
 Framework-agnostic async functions that wrap the GazeboBridgeNode entity surface
 (``spawn_entity`` / ``delete_entity`` / ``set_entity_state`` / ``get_model_state``
 / ``get_model_list``) and return a structured ``OperationResult``. The FastMCP app
-(``gz_mcp_server.server.app``) delegates its ``@mcp.tool`` scene_* functions here.
+(``gazebo_mcp.server.app``) delegates its ``@mcp.tool`` scene_* functions here.
 
 NOTE: the bridge node's ENTITY methods are *synchronous* (they internally marshal
 onto the bridge's async loop), so these wrappers call them directly — they do NOT

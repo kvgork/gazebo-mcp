@@ -11,17 +11,9 @@ Exposes Gazebo simulation control tools as MCP tools:
 - list_worlds: List all active Gazebo worlds
 """
 
-import sys
-from pathlib import Path
-from typing import List
-
-# Add project root to path:
-PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
+from gazebo_mcp.server.mcp_tool import MCPTool
 from gazebo_mcp.tools import simulation_tools
 from gazebo_mcp.utils import OperationResult
-from gz_mcp_server.server.mcp_tool import MCPTool
 
 
 def pause_simulation_wrapper(timeout: float = 5.0) -> OperationResult:
@@ -39,7 +31,7 @@ def reset_simulation_wrapper(timeout: float = 10.0) -> OperationResult:
     return simulation_tools.reset_simulation(timeout=timeout, world="default")
 
 
-def get_tools() -> List[MCPTool]:
+def get_tools() -> list[MCPTool]:
     """Get MCP tools for simulation control."""
     return [
         MCPTool(

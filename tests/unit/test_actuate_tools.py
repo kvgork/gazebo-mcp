@@ -18,15 +18,8 @@ singleton per-test so each test runs against a fresh empty mock world.
 ``get_bridge()`` call time, so per-test env setting is sufficient.
 """
 
-import sys
-from pathlib import Path
-
 import anyio
 import pytest
-
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from gazebo_mcp.tools import actuate as actuate_tools
 from gazebo_mcp.tools import scene as scene_tools

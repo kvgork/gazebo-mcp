@@ -5,24 +5,15 @@ Tests list_topics, get_topic_info, publish_twist, get_transform,
 and spawn_sdf in mock mode (no Gazebo required).
 """
 
-import sys
-from pathlib import Path
-from unittest.mock import patch, MagicMock, Mock
+from unittest.mock import Mock, patch
 
-import pytest
-
-# Add project root to path
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-from gazebo_mcp.tools.ros2_tools import (
-    list_topics,
-    get_topic_info,
-    publish_twist,
-    get_transform,
-)
 from gazebo_mcp.tools.model_management import spawn_sdf
-
+from gazebo_mcp.tools.ros2_tools import (
+    get_topic_info,
+    get_transform,
+    list_topics,
+    publish_twist,
+)
 
 # ============================================================
 # list_topics tests
@@ -391,8 +382,8 @@ class TestGetJointStates:
     @patch("gazebo_mcp.tools.ros2_tools.use_real_gazebo", return_value=True)
     def test_get_joint_states_real_mode_uses_bridge(self, mock_use_real):
         """get_joint_states calls bridge.get_joint_states in real mode."""
-        from gazebo_mcp.tools.ros2_tools import get_joint_states
         from gazebo_mcp.tools import ros2_tools
+        from gazebo_mcp.tools.ros2_tools import get_joint_states
         mock_bridge = Mock()
         mock_bridge.get_joint_states.return_value = {
             "joints": [{"name": "joint1", "position": 0.5, "velocity": 0.0, "effort": 0.0}],
@@ -410,8 +401,8 @@ class TestGetJointStates:
     @patch("gazebo_mcp.tools.ros2_tools.use_real_gazebo", return_value=True)
     def test_get_joint_states_real_mode_empty_response(self, mock_use_real):
         """get_joint_states handles empty joint list from bridge."""
-        from gazebo_mcp.tools.ros2_tools import get_joint_states
         from gazebo_mcp.tools import ros2_tools
+        from gazebo_mcp.tools.ros2_tools import get_joint_states
         mock_bridge = Mock()
         mock_bridge.get_joint_states.return_value = {
             "joints": [],

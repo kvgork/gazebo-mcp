@@ -1,0 +1,21 @@
+# Ship the docs a consumer of the sdist actually needs. The wheel gets the
+# JETANK manifest via [tool.setuptools.package-data]; everything else here is
+# sdist-only.
+include README.md
+include CHANGELOG.md
+include RELEASING.md
+include LICENSE
+include MCP_SETUP_GUIDE.md
+recursive-include src/gazebo_mcp/data *.json
+
+# Never ship developer/CI scaffolding or the simulation assets.
+exclude .mcp.json
+exclude server.json
+prune .claude-plugin
+prune .github
+prune .agent-state
+prune tests
+prune demos
+prune tutorials
+prune worlds
+prune models

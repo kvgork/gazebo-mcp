@@ -12,19 +12,11 @@ Exposes Gazebo advanced sensor capability tools as MCP tools:
 - segment_camera_image: Segment a camera image (semantic or instance)
 """
 
-import sys
-from pathlib import Path
-from typing import List
-
-# Add project root to path:
-PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
+from gazebo_mcp.server.mcp_tool import MCPTool
 from gazebo_mcp.tools import advanced_sensor_tools
-from gz_mcp_server.server.mcp_tool import MCPTool
 
 
-def get_tools() -> List[MCPTool]:
+def get_tools() -> list[MCPTool]:
     """Get MCP tools for advanced sensor capability operations."""
     return [
         MCPTool(

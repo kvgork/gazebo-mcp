@@ -12,12 +12,10 @@ Example:
     >>> print(f"Total tool calls: {summary['total_calls']}")
 """
 
-import time
 import threading
-from typing import Dict, Any, Optional, List
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
-from collections import defaultdict
+from typing import Any
 
 from .logger import get_logger
 
@@ -33,7 +31,7 @@ class ToolMetrics:
     error_count: int = 0
     total_tokens_sent: int = 0
     total_tokens_saved: int = 0
-    last_called: Optional[datetime] = None
+    last_called: datetime | None = None
 
 
 @dataclass
@@ -41,7 +39,7 @@ class ErrorMetrics:
     """Metrics for errors."""
     error_type: str
     count: int = 0
-    last_occurred: Optional[datetime] = None
+    last_occurred: datetime | None = None
     last_message: str = ""
 
 
@@ -68,10 +66,10 @@ class MetricsCollector:
         self._lock = threading.Lock()
 
         # Tool metrics:
-        self._tool_metrics: Dict[str, ToolMetrics] = {}
+        self._tool_metrics: dict[str, ToolMetrics] = {}
 
         # Error metrics:
-        self._error_metrics: Dict[str, ErrorMetrics] = {}
+        self._error_metrics: dict[str, ErrorMetrics] = {}
 
         # Global counters:
         self._start_time = datetime.now()
@@ -145,7 +143,7 @@ class MetricsCollector:
             error.last_occurred = datetime.now()
             error.last_message = error_message
 
-    def get_summary(self) -> Dict[str, Any]:
+    def get_summary(self) -> dict[str, Any]:
         """
         Get summary of all metrics.
 
@@ -192,7 +190,7 @@ class MetricsCollector:
                 "error_types_count": len(self._error_metrics)
             }
 
-    def get_tool_metrics(self, tool_name: str) -> Optional[Dict[str, Any]]:
+    def get_tool_metrics(self, tool_name: str) -> dict[str, Any] | None:
         """
         Get metrics for a specific tool.
 
@@ -221,7 +219,7 @@ class MetricsCollector:
                 "last_called": metrics.last_called.isoformat() if metrics.last_called else None
             }
 
-    def get_all_tool_metrics(self) -> List[Dict[str, Any]]:
+    def get_all_tool_metrics(self) -> list[dict[str, Any]]:
         """
         Get metrics for all tools.
 
@@ -302,7 +300,7 @@ class MetricsCollector:
 
 
 # Global metrics collector instance (singleton):
-_metrics_collector: Optional[MetricsCollector] = None
+_metrics_collector: MetricsCollector | None = None
 _collector_lock = threading.Lock()
 
 

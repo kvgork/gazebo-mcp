@@ -26,7 +26,6 @@ stdio vs HTTP bridge resolution
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Optional
 
 from gazebo_mcp.utils.logger import get_logger
 
@@ -56,8 +55,8 @@ class GazeboSession:
 
     @classmethod
     async def create(
-        cls, config: Optional[object] = None, *, use_singleton: bool = False
-    ) -> "GazeboSession":
+        cls, config: object | None = None, *, use_singleton: bool = False
+    ) -> GazeboSession:
         """Build a ``GazeboSession``, resilient to a down backend.
 
         Two bridge-binding modes:

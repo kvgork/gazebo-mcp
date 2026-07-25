@@ -8,21 +8,21 @@ server. Both the unified app and any remaining low-level entry point build their
 tool surface from ``build_registry()``.
 """
 
-from typing import Callable, Dict, List, Tuple
+from collections.abc import Callable
 
 import mcp.types as types
 
-from gz_mcp_server.server import adapters as _adapters_pkg
+from gazebo_mcp.server import adapters as _adapters_pkg
 
 
-def build_registry() -> Tuple[List[types.Tool], Dict[str, Callable]]:
+def build_registry() -> tuple[list[types.Tool], dict[str, Callable]]:
     """Collect curated Tool definitions + handlers from every adapter.
 
     Returns ``(tools, handlers)`` — the (name, description, inputSchema) surface
     the curated adapters expose, built from their hand-written JSON schemas.
     """
-    tools: List[types.Tool] = []
-    handlers: Dict[str, Callable] = {}
+    tools: list[types.Tool] = []
+    handlers: dict[str, Callable] = {}
     for module_name in _adapters_pkg.__all__:
         adapter = getattr(_adapters_pkg, module_name)
         for mcp_tool in adapter.get_tools():

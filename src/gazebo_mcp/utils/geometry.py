@@ -12,15 +12,17 @@ All angles are in radians unless specified otherwise.
 """
 
 import math
-from typing import Tuple, List, Optional
-from .validators import validate_quaternion, validate_position
-from .converters import euler_to_quaternion, quaternion_to_euler
 
+# Re-exported for convenience: tests and callers use geometry.euler_to_quaternion /
+# geometry.quaternion_to_euler alongside this module's other conversions, even
+# though the implementations live in .converters.
+from .converters import euler_to_quaternion as euler_to_quaternion
+from .converters import quaternion_to_euler as quaternion_to_euler
 
 # Quaternion operations:
 
-def quaternion_multiply(q1: Tuple[float, float, float, float],
-                        q2: Tuple[float, float, float, float]) -> Tuple[float, float, float, float]:
+def quaternion_multiply(q1: tuple[float, float, float, float],
+                        q2: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
     """
     Multiply two quaternions.
 
@@ -52,7 +54,7 @@ def quaternion_multiply(q1: Tuple[float, float, float, float],
     return (x, y, z, w)
 
 
-def quaternion_conjugate(q: Tuple[float, float, float, float]) -> Tuple[float, float, float, float]:
+def quaternion_conjugate(q: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
     """
     Compute quaternion conjugate.
 
@@ -72,7 +74,7 @@ def quaternion_conjugate(q: Tuple[float, float, float, float]) -> Tuple[float, f
     return (-x, -y, -z, w)
 
 
-def quaternion_inverse(q: Tuple[float, float, float, float]) -> Tuple[float, float, float, float]:
+def quaternion_inverse(q: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
     """
     Compute quaternion inverse.
 
@@ -103,7 +105,7 @@ def quaternion_inverse(q: Tuple[float, float, float, float]) -> Tuple[float, flo
     return (-x / norm_sq, -y / norm_sq, -z / norm_sq, w / norm_sq)
 
 
-def quaternion_normalize(q: Tuple[float, float, float, float]) -> Tuple[float, float, float, float]:
+def quaternion_normalize(q: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
     """
     Normalize a quaternion to unit length.
 
@@ -132,9 +134,9 @@ def quaternion_normalize(q: Tuple[float, float, float, float]) -> Tuple[float, f
     return (x / magnitude, y / magnitude, z / magnitude, w / magnitude)
 
 
-def quaternion_slerp(q1: Tuple[float, float, float, float],
-                     q2: Tuple[float, float, float, float],
-                     t: float) -> Tuple[float, float, float, float]:
+def quaternion_slerp(q1: tuple[float, float, float, float],
+                     q2: tuple[float, float, float, float],
+                     t: float) -> tuple[float, float, float, float]:
     """
     Spherical linear interpolation between two quaternions.
 
@@ -197,9 +199,9 @@ def quaternion_slerp(q1: Tuple[float, float, float, float],
 
 # Transform operations:
 
-def transform_compose(t1: Tuple[Tuple[float, float, float], Tuple[float, float, float, float]],
-                      t2: Tuple[Tuple[float, float, float], Tuple[float, float, float, float]]) -> \
-                      Tuple[Tuple[float, float, float], Tuple[float, float, float, float]]:
+def transform_compose(t1: tuple[tuple[float, float, float], tuple[float, float, float, float]],
+                      t2: tuple[tuple[float, float, float], tuple[float, float, float, float]]) -> \
+                      tuple[tuple[float, float, float], tuple[float, float, float, float]]:
     """
     Compose two transforms.
 
@@ -237,8 +239,8 @@ def transform_compose(t1: Tuple[Tuple[float, float, float], Tuple[float, float, 
     return (pos_result, rot_result)
 
 
-def transform_inverse(t: Tuple[Tuple[float, float, float], Tuple[float, float, float, float]]) -> \
-                      Tuple[Tuple[float, float, float], Tuple[float, float, float, float]]:
+def transform_inverse(t: tuple[tuple[float, float, float], tuple[float, float, float, float]]) -> \
+                      tuple[tuple[float, float, float], tuple[float, float, float, float]]:
     """
     Compute inverse of a transform.
 
@@ -264,8 +266,8 @@ def transform_inverse(t: Tuple[Tuple[float, float, float], Tuple[float, float, f
     return (pos_inv, rot_inv)
 
 
-def rotate_vector(v: Tuple[float, float, float],
-                  q: Tuple[float, float, float, float]) -> Tuple[float, float, float]:
+def rotate_vector(v: tuple[float, float, float],
+                  q: tuple[float, float, float, float]) -> tuple[float, float, float]:
     """
     Rotate a vector by a quaternion.
 
@@ -309,8 +311,8 @@ def rotate_vector(v: Tuple[float, float, float],
 
 # Distance and angle calculations:
 
-def distance_3d(p1: Tuple[float, float, float],
-                p2: Tuple[float, float, float]) -> float:
+def distance_3d(p1: tuple[float, float, float],
+                p2: tuple[float, float, float]) -> float:
     """
     Compute Euclidean distance between two 3D points.
 
@@ -333,8 +335,8 @@ def distance_3d(p1: Tuple[float, float, float],
     return math.sqrt(dx*dx + dy*dy + dz*dz)
 
 
-def distance_2d(p1: Tuple[float, float],
-                p2: Tuple[float, float]) -> float:
+def distance_2d(p1: tuple[float, float],
+                p2: tuple[float, float]) -> float:
     """
     Compute Euclidean distance between two 2D points.
 
@@ -356,8 +358,8 @@ def distance_2d(p1: Tuple[float, float],
     return math.sqrt(dx*dx + dy*dy)
 
 
-def angle_between_vectors(v1: Tuple[float, float, float],
-                          v2: Tuple[float, float, float]) -> float:
+def angle_between_vectors(v1: tuple[float, float, float],
+                          v2: tuple[float, float, float]) -> float:
     """
     Compute angle between two 3D vectors.
 
@@ -391,8 +393,8 @@ def angle_between_vectors(v1: Tuple[float, float, float],
     return math.acos(cos_angle)
 
 
-def quaternion_angle_diff(q1: Tuple[float, float, float, float],
-                          q2: Tuple[float, float, float, float]) -> float:
+def quaternion_angle_diff(q1: tuple[float, float, float, float],
+                          q2: tuple[float, float, float, float]) -> float:
     """
     Compute angular difference between two quaternions.
 

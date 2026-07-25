@@ -6,26 +6,11 @@ Tests sensor functions (3) and world functions (4):
 - load_world, save_world, get_world_properties, set_world_property
 """
 
-import pytest
-from unittest.mock import Mock, patch, MagicMock
-from datetime import datetime
-
-import sys
-from pathlib import Path
+from unittest.mock import Mock, patch
 
 # Add src to path:
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-from gazebo_mcp.tools import sensor_tools, world_tools
-from gazebo_mcp.tools import _bridge_helper
-from gazebo_mcp.utils.exceptions import (
-    InvalidParameterError,
-    ROS2NotConnectedError,
-    GazeboMCPError,
-    SensorNotFoundError,
-    SensorDataUnavailableError
-)
+from gazebo_mcp.tools import _bridge_helper, sensor_tools, world_tools
+from gazebo_mcp.utils.exceptions import ROS2NotConnectedError
 
 
 class TestListSensors:

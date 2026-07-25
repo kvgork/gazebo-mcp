@@ -6,9 +6,9 @@ Auto-detects which Gazebo version is running (Classic vs Modern).
 
 import os
 import subprocess
-from typing import Optional
-from .config import GazeboBackend
+
 from ..utils.exceptions import GazeboNotRunningError
+from .config import GazeboBackend
 
 
 class GazeboDetector:
@@ -29,7 +29,7 @@ class GazeboDetector:
             node: ROS2 node for querying services
         """
         self.node = node
-        self._detected_backend: Optional[GazeboBackend] = None
+        self._detected_backend: GazeboBackend | None = None
 
     def detect(self) -> GazeboBackend:
         """

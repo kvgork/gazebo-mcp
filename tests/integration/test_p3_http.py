@@ -50,27 +50,17 @@ transport for BOTH the lean and the legacy surfaces:
 """
 
 import json
-import socket
-import sys
 import threading
 import time
-from pathlib import Path
 
 import anyio
+import mcp.types as types
 import pytest
+import uvicorn
+from mcp.client.session import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
 
-# Repo root + src on path so both the top-level gz_mcp_server package and the
-# gazebo_mcp package (under src/) resolve.
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-import uvicorn  # noqa: E402
-import mcp.types as types  # noqa: E402
-from mcp.client.session import ClientSession  # noqa: E402
-from mcp.client.streamable_http import streamablehttp_client  # noqa: E402
-
-from gz_mcp_server.server.app import build_app  # noqa: E402
+from gazebo_mcp.server.app import build_app
 
 # Unified tool count with the default flag (GAZEBO_LEGACY_TOOLS unset/"1"):
 # 19 lean + 69 legacy = 88. (Flag "0" → 80; not exercised here.)

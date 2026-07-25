@@ -19,17 +19,12 @@ import os
 import shutil
 import signal
 import subprocess
-import sys
 import time
-from pathlib import Path
 
 import pytest
 
 pytestmark = pytest.mark.gazebo
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 SERVICE_NS = "/gz_server"
 WORLD_SDF = (
@@ -107,6 +102,7 @@ def test_p4_real_sim_interfaces_full_lifecycle(sim_iface_adapter):
     -> list -> get_state -> step -> set_state -> world props -> delete ->
     not-found -> reset — all through simulation_interfaces, no gz-specific calls."""
     import anyio
+
     from gazebo_mcp.bridge.gazebo_interface import EntityPose
     from gazebo_mcp.utils.exceptions import ModelNotFoundError
 

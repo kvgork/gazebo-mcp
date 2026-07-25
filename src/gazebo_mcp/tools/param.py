@@ -3,7 +3,7 @@ Lean simulation-parameter tools (P2).
 
 Framework-agnostic async functions that wrap the GazeboBridgeNode parameter
 surface (``param_list`` / ``param_get`` / ``param_set``) and return a structured
-``OperationResult``. The FastMCP app (``gz_mcp_server.server.app``) delegates its
+``OperationResult``. The FastMCP app (``gazebo_mcp.server.app``) delegates its
 ``@mcp.tool`` param_* functions to these.
 
 The bridge node's parameter methods are ``async`` (passthrough to the adapter),

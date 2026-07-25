@@ -7,22 +7,16 @@ Tests end-to-end scenarios combining multiple tools:
 - Complete robot lifecycle with error handling
 """
 
-import pytest
-from unittest.mock import patch, Mock
-import sys
-from pathlib import Path
+from unittest.mock import patch
 
 # Add src to path:
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
 from gazebo_mcp.tools import (
-    simulation_tools,
+    _bridge_helper,
     model_management,
     sensor_tools,
+    simulation_tools,
     world_tools,
 )
-from gazebo_mcp.tools import _bridge_helper
 
 
 def _reset_bridge():

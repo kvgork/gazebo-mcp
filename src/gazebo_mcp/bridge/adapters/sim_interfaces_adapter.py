@@ -41,16 +41,10 @@ re-exported from ``adapters/__init__`` for the same reason.
 """
 
 import asyncio
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from geometry_msgs.msg import Point, Pose, Quaternion, Vector3
 
-from ..gazebo_interface import (
-    EntityPose,
-    EntityTwist,
-    GazeboInterface,
-    WorldInfo,
-)
 from ...utils.exceptions import (
     GazeboNotRunningError,
     GazeboServiceError,
@@ -58,6 +52,12 @@ from ...utils.exceptions import (
     ModelNotFoundError,
 )
 from ...utils.logger import get_logger
+from ..gazebo_interface import (
+    EntityPose,
+    EntityTwist,
+    GazeboInterface,
+    WorldInfo,
+)
 
 
 class SimInterfacesAdapter(GazeboInterface):
@@ -85,7 +85,7 @@ class SimInterfacesAdapter(GazeboInterface):
         self.default_world = default_world
         self.timeout = timeout
         self.logger = get_logger("sim_interfaces_adapter")
-        self._clients: Dict[str, Any] = {}
+        self._clients: dict[str, Any] = {}
         self.logger.info(
             f"Initialized REP-2018 sim_interfaces adapter (ns='{self.service_ns}')"
         )
@@ -210,7 +210,7 @@ class SimInterfacesAdapter(GazeboInterface):
             )
         return True
 
-    async def get_entity_state(self, name: str, world: str = "default") -> Dict[str, Any]:
+    async def get_entity_state(self, name: str, world: str = "default") -> dict[str, Any]:
         from simulation_interfaces.srv import GetEntityState
 
         req = GetEntityState.Request()
@@ -249,12 +249,12 @@ class SimInterfacesAdapter(GazeboInterface):
         self,
         name: str,
         pose: EntityPose,
-        twist: Optional[EntityTwist] = None,
+        twist: EntityTwist | None = None,
         world: str = "default",
     ) -> bool:
+        from geometry_msgs.msg import Twist
         from simulation_interfaces.msg import EntityState
         from simulation_interfaces.srv import SetEntityState
-        from geometry_msgs.msg import Twist
 
         req = SetEntityState.Request()
         req.entity = name
@@ -288,7 +288,7 @@ class SimInterfacesAdapter(GazeboInterface):
             )
         return True
 
-    async def list_entities(self, world: str = "default") -> List[str]:
+    async def list_entities(self, world: str = "default") -> list[str]:
         from simulation_interfaces.msg import EntityFilters
         from simulation_interfaces.srv import GetEntities
 
@@ -382,7 +382,7 @@ class SimInterfacesAdapter(GazeboInterface):
 
     async def step(
         self, steps: int = 1, world: str = "default", progress_cb=None
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Advance ``steps`` physics steps via StepSimulation.
 
         REP-2018 requires the simulation to be PAUSED for StepSimulation (an
@@ -410,7 +410,7 @@ class SimInterfacesAdapter(GazeboInterface):
 
     # -- extra (not in the ABC): capability discovery -----------------------
 
-    async def get_simulator_features(self, world: str = "default") -> List[int]:
+    async def get_simulator_features(self, world: str = "default") -> list[int]:
         """Return the simulator's advertised REP-2018 feature codes
         (``simulation_interfaces/msg/SimulatorFeatures`` enum values)."""
         from simulation_interfaces.srv import GetSimulatorFeatures

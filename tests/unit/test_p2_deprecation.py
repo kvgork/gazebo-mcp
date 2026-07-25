@@ -20,14 +20,7 @@ The functions are called DIRECTLY (no FastMCP transport) and import from
 ``gazebo_mcp.tools.advanced_sensor_tools``.
 """
 
-import sys
-from pathlib import Path
-
 import pytest
-
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from gazebo_mcp.tools.advanced_sensor_tools import (
     calibrate_sensor,

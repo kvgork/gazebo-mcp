@@ -3,7 +3,7 @@ Lean one-shot sensor tools (P2).
 
 Framework-agnostic async functions that wrap the GazeboBridgeNode sensor surface
 (``list_sensors`` / ``sensor_snapshot`` / ``sensor_camera_image``) and return a
-structured ``OperationResult``. The FastMCP app (``gz_mcp_server.server.app``)
+structured ``OperationResult``. The FastMCP app (``gazebo_mcp.server.app``)
 delegates its ``@mcp.tool`` sensor_* functions to these; the camera wrapper
 re-encodes the base64 image into a FastMCP ``Image`` content block.
 

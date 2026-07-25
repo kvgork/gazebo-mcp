@@ -19,7 +19,7 @@ Environment="ENABLE_METRICS=true"
 
 # Source ROS2 and run server:
 ExecStartPre=/bin/bash -c 'source /opt/ros/humble/setup.bash'
-ExecStart=/usr/bin/python3 -m gazebo_mcp.server
+ExecStart=/usr/bin/python3 -m gazebo_mcp
 
 # Restart policy:
 Restart=on-failure

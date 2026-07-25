@@ -17,19 +17,12 @@ AND pre-handler validation from the same inferred ``arg_model``, restoring array
 item typing also tightens ``tools/call`` validation to that item type — a
 deliberate trade-off favouring schema fidelity + standard JSON-RPC validation
 over the legacy rich-``OperationResult``-on-bad-type. See
-``gz_mcp_server/server/legacy_mount.py`` and plan §P3 STATUS.
+``src/gazebo_mcp/server/legacy_mount.py`` and plan §P3 STATUS.
 """
-
-import sys
-from pathlib import Path
 
 import anyio
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-from gz_mcp_server.server.app import build_app  # noqa: E402
+from gazebo_mcp.server.app import build_app
 
 
 def _schema(tools, name):

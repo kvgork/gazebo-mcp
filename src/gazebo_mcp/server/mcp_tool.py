@@ -4,8 +4,9 @@ Shared MCPTool definition.
 Single source of truth for the MCPTool dataclass used by all adapters.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Dict, Any, Callable
+from typing import Any
 
 
 @dataclass
@@ -14,10 +15,10 @@ class MCPTool:
 
     name: str
     description: str
-    parameters: Dict[str, Any]
+    parameters: dict[str, Any]
     handler: Callable
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to MCP tool schema."""
         return {
             "name": self.name,

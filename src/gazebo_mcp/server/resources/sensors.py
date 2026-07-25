@@ -60,8 +60,8 @@ FastMCP 1.27.1 subscription API (verified empirically — see module-level notes
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
-from typing import Any, Optional
+from dataclasses import dataclass
+from typing import Any
 
 import mcp.types as types
 from mcp.server.fastmcp import Context, FastMCP
@@ -94,7 +94,7 @@ class SensorSub:
 
     name: str
     topic: str
-    latest: Optional[dict] = None
+    latest: dict | None = None
     subscribed: bool = False
 
     def close(self) -> None:
@@ -154,7 +154,7 @@ async def _fetch_sample(bridge: Any, topic: str) -> dict:
     return await bridge.sensor_snapshot(topic)
 
 
-async def _resolve_sample(ctx: Optional[Context], name: str) -> dict:
+async def _resolve_sample(ctx: Context | None, name: str) -> dict:
     """Resolve the sample for sensor ``name`` for the current request.
 
     Uses the per-session subscription cache when present (and the entry already
@@ -163,7 +163,7 @@ async def _resolve_sample(ctx: Optional[Context], name: str) -> dict:
     cache. Raises ``KeyError`` for an unknown sensor name (→ resource error).
     """
     # Lazy import avoids an import cycle (app → resources → app).
-    from gz_mcp_server.server.app import get_session
+    from gazebo_mcp.server.app import get_session
 
     session = await get_session(ctx)
     bridge = getattr(session, "bridge", None)
@@ -186,7 +186,7 @@ async def _resolve_sample(ctx: Optional[Context], name: str) -> dict:
 
 
 async def notify_sensor_updated(
-    session: Any, ctx: Optional[Context], name: str
+    session: Any, ctx: Context | None, name: str
 ) -> dict:
     """Push a fresh sample to a subscriber: refresh cache + emit the BARE ping.
 
@@ -260,7 +260,7 @@ def register_sensor_resources(mcp: FastMCP) -> None:
     async def _on_subscribe(uri) -> None:  # noqa: ANN001 — AnyUrl from the SDK
         """resources/subscribe → record intent + initial fetch + bare ping."""
         # Lazy import avoids the app↔resources import cycle.
-        from gz_mcp_server.server.app import get_session
+        from gazebo_mcp.server.app import get_session
 
         ctx = mcp.get_context()
         name = _name_from_uri(uri)
@@ -288,7 +288,7 @@ def register_sensor_resources(mcp: FastMCP) -> None:
     @mcp._mcp_server.unsubscribe_resource()
     async def _on_unsubscribe(uri) -> None:  # noqa: ANN001 — AnyUrl from the SDK
         """resources/unsubscribe → flip the cache entry's subscribed flag off."""
-        from gz_mcp_server.server.app import get_session
+        from gazebo_mcp.server.app import get_session
 
         ctx = mcp.get_context()
         name = _name_from_uri(uri)

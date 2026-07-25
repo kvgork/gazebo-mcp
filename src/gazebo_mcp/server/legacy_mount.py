@@ -32,12 +32,13 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import json
 import time
-from typing import Any, Callable, Dict, Literal, Optional
+from collections.abc import Callable
+from typing import Any, Literal
 
 from mcp.server.fastmcp import Context
 
+from gazebo_mcp.server import registry as _registry
 from gazebo_mcp.tools._bridge_helper import (
     get_bridge_for_ctx,
     reset_current_bridge,
@@ -46,14 +47,13 @@ from gazebo_mcp.tools._bridge_helper import (
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.logger import get_logger
 from gazebo_mcp.utils.metrics import get_metrics_collector
-from gz_mcp_server.server import registry as _registry
 
 _logger = get_logger("legacy_mount")
 
 # JSON-schema primitive types -> Python type hints. ``array``/``object`` map to
 # the bare containers (the curated schemas carry no item/property typing), and
 # anything not listed here (or a missing/list ``type``) falls through to ``Any``.
-_JSON_TO_HINT: Dict[str, Any] = {
+_JSON_TO_HINT: dict[str, Any] = {
     "string": str,
     "integer": int,
     "number": float,
@@ -80,7 +80,7 @@ _DEPRECATED_LEGACY_TOOLS = frozenset(
 )
 
 
-def _hint_for(pschema: Dict[str, Any]) -> Any:
+def _hint_for(pschema: dict[str, Any]) -> Any:
     """Map a single JSON-schema property to a Python type hint.
 
     Edge cases handled:
@@ -120,7 +120,7 @@ def _hint_for(pschema: Dict[str, Any]) -> Any:
     return Any
 
 
-def _legacy_payload(result: OperationResult) -> Dict[str, Any]:
+def _legacy_payload(result: OperationResult) -> dict[str, Any]:
     """Replicate ``sdk_app``'s success payload shape EXACTLY."""
     return {
         "success": result.success,
@@ -131,7 +131,7 @@ def _legacy_payload(result: OperationResult) -> Dict[str, Any]:
     }
 
 
-def _internal_error_payload(exc: Exception) -> Dict[str, Any]:
+def _internal_error_payload(exc: Exception) -> dict[str, Any]:
     """Replicate ``sdk_app``'s INTERNAL_ERROR catch-all payload EXACTLY."""
     return {
         "success": False,
@@ -147,7 +147,7 @@ def _internal_error_payload(exc: Exception) -> Dict[str, Any]:
 
 
 def _make_legacy_closure(
-    name: str, params_schema: Dict[str, Any], handler: Callable
+    name: str, params_schema: dict[str, Any], handler: Callable
 ) -> Callable[..., Any]:
     """Build an ASYNC closure whose ``__signature__`` mirrors the curated schema.
 
@@ -178,18 +178,18 @@ def _make_legacy_closure(
     Required params -> no default. Optional params -> ``Optional[T]`` with the
     schema ``default`` if present, else ``None``.
     """
-    props: Dict[str, Any] = params_schema.get("properties", {}) or {}
+    props: dict[str, Any] = params_schema.get("properties", {}) or {}
     required = set(params_schema.get("required", []) or [])
 
     sig_params: list[inspect.Parameter] = []
-    annotations: Dict[str, Any] = {}
+    annotations: dict[str, Any] = {}
     for pname, pschema in props.items():
         hint = _hint_for(pschema)
         if pname in required:
             default: Any = inspect.Parameter.empty
         else:
             default = pschema.get("default", None)
-            hint = Optional[hint]
+            hint = hint | None
         annotations[pname] = hint
         sig_params.append(
             inspect.Parameter(
@@ -206,15 +206,15 @@ def _make_legacy_closure(
             "ctx",
             inspect.Parameter.KEYWORD_ONLY,
             default=None,
-            annotation=Optional[Context],
+            annotation=Context | None,
         )
     )
-    annotations["ctx"] = Optional[Context]
+    annotations["ctx"] = Context | None
     annotations["return"] = dict
 
     metrics = get_metrics_collector()
 
-    async def _tool(ctx: Optional[Context] = None, **kwargs: Any) -> Dict[str, Any]:
+    async def _tool(ctx: Context | None = None, **kwargs: Any) -> dict[str, Any]:
         start = time.time()
         # Bind the per-session bridge for the duration of this call so the sync
         # handler's get_bridge() sees the right world. No ctx (stdio / unit test)

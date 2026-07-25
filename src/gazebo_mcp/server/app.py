@@ -9,7 +9,7 @@ return ``result.to_dict()``.
 Legacy unification — UNIFIED IN P3
 ----------------------------------
 The 69 curated legacy tools are now mounted onto this same FastMCP instance as
-*native* callable tools (see ``gz_mcp_server.server.legacy_mount``), so ONE
+*native* callable tools (see ``gazebo_mcp.server.legacy_mount``), so ONE
 FastMCP server serves the lean (19) + legacy (69) surfaces over BOTH stdio and
 Streamable HTTP. The P0-B blocker (``tools/call`` rejecting curated arguments
 because FastMCP inferred an ``arg_model`` from a ``**kwargs`` closure) is solved
@@ -17,7 +17,7 @@ by synthesizing a closure whose ``__signature__`` mirrors each curated JSON
 schema — so the inferred ``arg_model`` matches the curated surface and calls
 succeed. ``register_legacy_tools(mcp)`` runs after the lean tools below.
 
-The low-level ``gz_mcp_server.server.sdk_app`` entry point (``gazebo-mcp-sdk``)
+The low-level ``gazebo_mcp.server.sdk_app`` entry point (``gazebo-mcp-sdk``)
 is RETAINED as a revert path, but the FastMCP app is now the unified one.
 
 The ``GAZEBO_LEGACY_TOOLS`` env var (default ``"1"``) gates the deprecated 8
@@ -27,12 +27,16 @@ advanced-sensor tools: ``"1"`` mounts all 69 (back-compat); ``"0"`` mounts the
 
 import base64
 import os
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any
 
 from mcp.server.fastmcp import Context, FastMCP, Image
 from mcp.types import TextContent
 
+from gazebo_mcp.server.legacy_mount import register_legacy_tools
+from gazebo_mcp.server.resources.sensors import register_sensor_resources
+from gazebo_mcp.server.session import GazeboSession
 from gazebo_mcp.tools import actuate as _actuate
 from gazebo_mcp.tools import param as _param
 from gazebo_mcp.tools import scene as _scene
@@ -45,9 +49,6 @@ from gazebo_mcp.tools._bridge_helper import (
     set_current_bridge,
 )
 from gazebo_mcp.utils.logger import get_logger
-from gz_mcp_server.server.legacy_mount import register_legacy_tools
-from gz_mcp_server.server.resources.sensors import register_sensor_resources
-from gz_mcp_server.server.session import GazeboSession
 
 _logger = get_logger("fastmcp_app")
 
@@ -76,7 +77,7 @@ __all__ = ["GazeboSession", "app_lifespan", "build_app", "get_session"]
 
 
 async def _with_session_bridge(
-    ctx: Optional[Context], coro_fn: Callable[[], Awaitable[Any]]
+    ctx: Context | None, coro_fn: Callable[[], Awaitable[Any]]
 ) -> Any:
     """Run ``coro_fn()`` with the request's per-session bridge bound (P3).
 
@@ -104,7 +105,7 @@ async def _to_dict(result_coro: Awaitable[Any]) -> dict:
     return (await result_coro).to_dict()
 
 
-def _has_progress_token(ctx: Optional[Context]) -> bool:
+def _has_progress_token(ctx: Context | None) -> bool:
     """True iff the current request carries a ``progressToken`` (a listener).
 
     ``Context.report_progress`` is a no-op without a token (verified in mcp
@@ -167,7 +168,7 @@ async def app_lifespan(server: FastMCP):
             _logger.warning("Default session aclose failed", error=str(e))
 
 
-def _session_id_from_ctx(ctx: Optional[Context]) -> Optional[str]:
+def _session_id_from_ctx(ctx: Context | None) -> str | None:
     """Return the ``Mcp-Session-Id`` for this request, or ``None`` for stdio.
 
     Verified on mcp 1.27.1: over Streamable HTTP the Starlette request is at
@@ -190,7 +191,7 @@ def _session_id_from_ctx(ctx: Optional[Context]) -> Optional[str]:
         return None
 
 
-async def get_session(ctx: Optional[Context]) -> GazeboSession:
+async def get_session(ctx: Context | None) -> GazeboSession:
     """Resolve (creating + caching on first access) the request's GazeboSession.
 
     Resolution:
@@ -279,7 +280,7 @@ def build_app() -> FastMCP:
 
     @mcp.tool()
     async def world_step(
-        steps: int = 1, world: str = "default", ctx: Optional[Context] = None
+        steps: int = 1, world: str = "default", ctx: Context | None = None
     ) -> dict:
         """Advance the simulation by N physics steps.
 
@@ -316,10 +317,10 @@ def build_app() -> FastMCP:
 
     @mcp.tool()
     async def world_set_physics(
-        step_size: Optional[float] = None,
-        rtf: Optional[float] = None,
+        step_size: float | None = None,
+        rtf: float | None = None,
         world: str = "default",
-        ctx: Optional[Context] = None,
+        ctx: Context | None = None,
     ) -> dict:
         """Set physics step size and/or real-time factor (best-effort)."""
         return await _with_session_bridge(
@@ -331,7 +332,7 @@ def build_app() -> FastMCP:
 
     @mcp.tool()
     async def world_seed(
-        value: int, world: str = "default", ctx: Optional[Context] = None
+        value: int, world: str = "default", ctx: Context | None = None
     ) -> dict:
         """Set the simulation random seed (best-effort)."""
         return await _with_session_bridge(
@@ -339,7 +340,7 @@ def build_app() -> FastMCP:
         )
 
     @mcp.tool()
-    async def world_get_stats(world: str = "default", ctx: Optional[Context] = None) -> dict:
+    async def world_get_stats(world: str = "default", ctx: Context | None = None) -> dict:
         """Best-effort read of simulation stats (sim_time, step_size, rtf)."""
         return await _with_session_bridge(
             ctx, lambda: _to_dict(_world.world_get_stats(world=world))
@@ -359,7 +360,7 @@ def build_app() -> FastMCP:
         qz: float = 0.0,
         qw: float = 1.0,
         world: str = "default",
-        ctx: Optional[Context] = None,
+        ctx: Context | None = None,
     ) -> dict:
         """Spawn an entity from SDF/URDF content at the given pose."""
         return await _with_session_bridge(
@@ -373,7 +374,7 @@ def build_app() -> FastMCP:
 
     @mcp.tool()
     async def scene_get_state(
-        name: str, world: str = "default", ctx: Optional[Context] = None
+        name: str, world: str = "default", ctx: Context | None = None
     ) -> dict:
         """Get the current pose/twist of a model."""
         return await _with_session_bridge(
@@ -391,7 +392,7 @@ def build_app() -> FastMCP:
         qz: float = 0.0,
         qw: float = 1.0,
         world: str = "default",
-        ctx: Optional[Context] = None,
+        ctx: Context | None = None,
     ) -> dict:
         """Set the pose of an existing model."""
         return await _with_session_bridge(
@@ -405,7 +406,7 @@ def build_app() -> FastMCP:
 
     @mcp.tool()
     async def scene_remove(
-        name: str, world: str = "default", ctx: Optional[Context] = None
+        name: str, world: str = "default", ctx: Context | None = None
     ) -> dict:
         """Delete an entity from the world."""
         return await _with_session_bridge(
@@ -413,7 +414,7 @@ def build_app() -> FastMCP:
         )
 
     @mcp.tool()
-    async def scene_list_models(world: str = "default", ctx: Optional[Context] = None) -> dict:
+    async def scene_list_models(world: str = "default", ctx: Context | None = None) -> dict:
         """List the names of all models in the world."""
         return await _with_session_bridge(
             ctx, lambda: _to_dict(_scene.scene_list_models(world=world))
@@ -433,7 +434,7 @@ def build_app() -> FastMCP:
         duration: float = 0.0,
         persistent: bool = False,
         world: str = "default",
-        ctx: Optional[Context] = None,
+        ctx: Context | None = None,
     ) -> dict:
         """Apply a wrench (force + torque) to an entity via the wrench topic."""
         return await _with_session_bridge(
@@ -456,7 +457,7 @@ def build_app() -> FastMCP:
 
     @mcp.tool()
     async def actuate_clear_wrench(
-        entity: str, world: str = "default", ctx: Optional[Context] = None
+        entity: str, world: str = "default", ctx: Context | None = None
     ) -> dict:
         """Clear any wrench applied to an entity."""
         return await _with_session_bridge(
@@ -470,7 +471,7 @@ def build_app() -> FastMCP:
         mode: str = "pos",
         value: float = 0.0,
         world: str = "default",
-        ctx: Optional[Context] = None,
+        ctx: Context | None = None,
     ) -> dict:
         """Command a single joint (pos/vel/force), validated against the manifest."""
         return await _with_session_bridge(
@@ -487,8 +488,8 @@ def build_app() -> FastMCP:
         model: str,
         points: list,
         world: str = "default",
-        joint_names: Optional[list] = None,
-        ctx: Optional[Context] = None,
+        joint_names: list | None = None,
+        ctx: Context | None = None,
     ) -> dict:
         """Command a joint trajectory ([{positions, time_from_start}, ...]) for a model.
 
@@ -509,10 +510,10 @@ def build_app() -> FastMCP:
 
     @mcp.tool()
     async def sensor_list(
-        sensor_type: Optional[str] = None,
+        sensor_type: str | None = None,
         world: str = "default",
         response_format: str = "detailed",
-        ctx: Optional[Context] = None,
+        ctx: Context | None = None,
     ) -> dict:
         """List sensors in the world (each descriptor carries health), optionally
         filtered by type. response_format 'concise' trims each descriptor to
@@ -528,7 +529,7 @@ def build_app() -> FastMCP:
 
     @mcp.tool()
     async def sensor_snapshot(
-        topic: str, world: str = "default", ctx: Optional[Context] = None
+        topic: str, world: str = "default", ctx: Context | None = None
     ) -> dict:
         """Get the latest typed one-shot sample for the sensor publishing on a topic."""
         return await _with_session_bridge(
@@ -541,7 +542,7 @@ def build_app() -> FastMCP:
         resolution: str = "640x480",
         quality: int = 60,
         world: str = "default",
-        ctx: Optional[Context] = None,
+        ctx: Context | None = None,
     ):
         """Capture a one-shot camera image; returns an Image on success, else a structured error.
 
@@ -577,7 +578,7 @@ def build_app() -> FastMCP:
     # ------------------------------- param_* -------------------------------
 
     @mcp.tool()
-    async def param_list(world: str = "default", ctx: Optional[Context] = None) -> dict:
+    async def param_list(world: str = "default", ctx: Context | None = None) -> dict:
         """List the simulation parameter names."""
         return await _with_session_bridge(
             ctx, lambda: _to_dict(_param.param_list(world=world))
@@ -585,7 +586,7 @@ def build_app() -> FastMCP:
 
     @mcp.tool()
     async def param_get(
-        name: str, world: str = "default", ctx: Optional[Context] = None
+        name: str, world: str = "default", ctx: Context | None = None
     ) -> dict:
         """Get a single simulation parameter's value."""
         return await _with_session_bridge(
@@ -594,7 +595,7 @@ def build_app() -> FastMCP:
 
     @mcp.tool()
     async def param_set(
-        name: str, value: Any, world: str = "default", ctx: Optional[Context] = None
+        name: str, value: Any, world: str = "default", ctx: Context | None = None
     ) -> dict:
         """Set (or create) a simulation parameter's value."""
         return await _with_session_bridge(
@@ -621,7 +622,7 @@ def build_app() -> FastMCP:
             qz: float = 0.0,
             qw: float = 1.0,
             world: str = "default",
-            ctx: Optional[Context] = None,
+            ctx: Context | None = None,
         ) -> dict:
             """Spawn an entity — REP-2018 shim over ``scene_spawn``."""
             return await _with_session_bridge(
@@ -636,7 +637,7 @@ def build_app() -> FastMCP:
 
         @mcp.tool()
         async def sim_delete(
-            name: str, world: str = "default", ctx: Optional[Context] = None
+            name: str, world: str = "default", ctx: Context | None = None
         ) -> dict:
             """Delete an entity — REP-2018 shim over ``scene_remove``."""
             return await _with_session_bridge(
@@ -644,7 +645,7 @@ def build_app() -> FastMCP:
             )
 
         @mcp.tool()
-        async def sim_reset(world: str = "default", ctx: Optional[Context] = None) -> dict:
+        async def sim_reset(world: str = "default", ctx: Context | None = None) -> dict:
             """Reset the world — REP-2018 shim over the bridge's ``reset_world``."""
             return await _with_session_bridge(
                 ctx, lambda: _to_dict(_sim.sim_reset(world=world))
@@ -652,7 +653,7 @@ def build_app() -> FastMCP:
 
         @mcp.tool()
         async def sim_step(
-            steps: int = 1, world: str = "default", ctx: Optional[Context] = None
+            steps: int = 1, world: str = "default", ctx: Context | None = None
         ) -> dict:
             """Advance the simulation — REP-2018 shim over ``world_step``."""
             return await _with_session_bridge(
@@ -661,7 +662,7 @@ def build_app() -> FastMCP:
 
         @mcp.tool()
         async def sim_get_features(
-            world: str = "default", ctx: Optional[Context] = None
+            world: str = "default", ctx: Context | None = None
         ) -> dict:
             """Static REP-2018 ``simulation_interfaces`` capability report."""
             return await _with_session_bridge(

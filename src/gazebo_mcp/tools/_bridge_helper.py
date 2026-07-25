@@ -8,14 +8,14 @@ simulation_tools, and world_tools.
 """
 
 import contextvars
-from typing import Optional
+
+from gazebo_mcp.bridge import ConnectionManager, GazeboBridgeNode
+from gazebo_mcp.bridge.config import GazeboBackend, GazeboConfig
 from gazebo_mcp.utils.exceptions import ROS2NotConnectedError
 from gazebo_mcp.utils.logger import get_logger
-from gazebo_mcp.bridge import ConnectionManager, GazeboBridgeNode
-from gazebo_mcp.bridge.config import GazeboConfig, GazeboBackend
 
-_connection_manager: Optional[ConnectionManager] = None
-_bridge_node: Optional[GazeboBridgeNode] = None
+_connection_manager: ConnectionManager | None = None
+_bridge_node: GazeboBridgeNode | None = None
 _logger = get_logger("bridge_helper")
 
 # Per-request bridge override (P3 isolation). When set (by the HTTP layer for a
@@ -100,7 +100,7 @@ def get_bridge() -> GazeboBridgeNode:
         return _bridge_node
 
     except Exception as e:
-        _logger.error(f"Failed to create bridge", error=str(e))
+        _logger.error("Failed to create bridge", error=str(e))
         raise ROS2NotConnectedError(f"Failed to connect to ROS2/Gazebo: {e}") from e
 
 
@@ -113,7 +113,7 @@ async def get_bridge_for_ctx(ctx) -> GazeboBridgeNode:
     - **HTTP (opt-in):** when ``ctx`` belongs to a request that has a per-session
       ``GazeboSession`` (keyed by ``Mcp-Session-Id``), return *that session's*
       bridge so two distinct HTTP sessions stay isolated. Resolved via
-      ``gz_mcp_server.server.app.get_session(ctx)``.
+      ``gazebo_mcp.server.app.get_session(ctx)``.
     - **stdio / back-compat:** when there is no ctx, no session, or the session's
       bridge is unavailable, fall back to the process singleton ``get_bridge()``.
 
@@ -130,7 +130,7 @@ async def get_bridge_for_ctx(ctx) -> GazeboBridgeNode:
         try:
             # Lazy import avoids a hard cycle: app.py imports session.py which
             # imports this module; importing app here at module load would loop.
-            from gz_mcp_server.server.app import get_session
+            from gazebo_mcp.server.app import get_session
 
             session = await get_session(ctx)
             if getattr(session, "bridge", None) is not None:

@@ -12,17 +12,16 @@ Tools:
 - get_transform: Look up TF transform between coordinate frames
 """
 
-from typing import Dict, Any, List, Optional
 from datetime import datetime
+from typing import Any
 
+from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
 from gazebo_mcp.utils import OperationResult, TokenEstimates
 from gazebo_mcp.utils.exceptions import (
     GazeboMCPError,
-    ROS2NotConnectedError,
 )
-from gazebo_mcp.utils.validators import validate_timeout
 from gazebo_mcp.utils.logger import get_logger
-from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.utils.validators import validate_timeout
 
 __all__ = [
     "list_topics",
@@ -35,12 +34,12 @@ __all__ = [
 _logger = get_logger("ros2_tools")
 
 # Cache for publisher instances to avoid recreating them
-_publisher_cache: Dict[str, Any] = {}
+_publisher_cache: dict[str, Any] = {}
 
 
 def list_topics(
     response_format: str = "filtered",
-    filter_prefix: Optional[str] = None,
+    filter_prefix: str | None = None,
 ) -> OperationResult:
     """
     List all active ROS2 topics with their message types.
@@ -538,7 +537,7 @@ def get_transform(
 # --- Helper functions ---
 
 
-def _categorize_topic(topic_name: str, msg_types: List[str]) -> str:
+def _categorize_topic(topic_name: str, msg_types: list[str]) -> str:
     """Categorize a topic by its name and message type."""
     name_lower = topic_name.lower()
     types_str = " ".join(msg_types).lower()
@@ -574,7 +573,7 @@ def _categorize_topic(topic_name: str, msg_types: List[str]) -> str:
 
 
 def get_joint_states(
-    model_name: Optional[str] = None,
+    model_name: str | None = None,
     topic_name: str = "/joint_states",
     timeout: float = 2.0,
 ) -> OperationResult:
@@ -664,7 +663,7 @@ def get_joint_states(
         )
 
 
-def _get_mock_topics() -> List[Dict[str, Any]]:
+def _get_mock_topics() -> list[dict[str, Any]]:
     """Get mock topics for fallback when ROS2 is not available."""
     return [
         {

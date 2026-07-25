@@ -25,7 +25,7 @@ does not define them). ``sim_get_features`` reports the live backend name via
 ``backend``.
 
 Strictly optional / non-default: these functions are always importable, but the
-FastMCP app (``gz_mcp_server.server.app``) only registers them as ``@mcp.tool``
+FastMCP app (``gazebo_mcp.server.app``) only registers them as ``@mcp.tool``
 wrappers when ``GAZEBO_SIM_TOOLS=1`` (see ``build_app()``), so they never
 appear in the default tool surface.
 

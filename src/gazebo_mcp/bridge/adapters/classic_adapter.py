@@ -14,10 +14,21 @@ Classic Gazebo 11 is no longer actively maintained. Modern Gazebo provides:
 - Active development and support
 """
 
+import asyncio
 import time
 import warnings
-from typing import Dict, List, Optional, Any
-from geometry_msgs.msg import Pose, Twist, Vector3, Quaternion, Point
+from typing import Any
+
+from geometry_msgs.msg import Point, Pose, Quaternion, Twist, Vector3
+
+from ...utils.exceptions import (
+    GazeboNotRunningError,
+    GazeboServiceError,
+    GazeboTimeoutError,
+    ModelNotFoundError,
+)
+from ...utils.logger import get_logger
+from ..gazebo_interface import EntityPose, EntityTwist, GazeboInterface, WorldInfo
 
 # Issue deprecation warning at module import
 warnings.warn(
@@ -26,20 +37,6 @@ warnings.warn(
     DeprecationWarning,
     stacklevel=2
 )
-
-from ..gazebo_interface import (
-    GazeboInterface,
-    EntityPose,
-    EntityTwist,
-    WorldInfo
-)
-from ...utils.exceptions import (
-    GazeboNotRunningError,
-    GazeboTimeoutError,
-    GazeboServiceError,
-    ModelNotFoundError,
-)
-from ...utils.logger import get_logger
 
 
 class ClassicGazeboAdapter(GazeboInterface):
@@ -267,7 +264,6 @@ class ClassicGazeboAdapter(GazeboInterface):
 
         Note: 'world' parameter ignored (Classic supports single world only).
         """
-        import asyncio
 
         client = self._get_spawn_client()
 
@@ -307,7 +303,6 @@ class ClassicGazeboAdapter(GazeboInterface):
 
         Note: 'world' parameter ignored.
         """
-        import asyncio
 
         client = self._get_delete_client()
 
@@ -335,7 +330,7 @@ class ClassicGazeboAdapter(GazeboInterface):
         self,
         name: str,
         world: str = "default"
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Get entity state from model_states topic.
 
@@ -356,8 +351,8 @@ class ClassicGazeboAdapter(GazeboInterface):
         # Find model in list
         try:
             idx = self._model_states_data.name.index(name)
-        except ValueError:
-            raise ModelNotFoundError(name)
+        except ValueError as err:
+            raise ModelNotFoundError(name) from err
 
         # Extract pose and twist
         pose_msg = self._model_states_data.pose[idx]
@@ -380,16 +375,15 @@ class ClassicGazeboAdapter(GazeboInterface):
         self,
         name: str,
         pose: EntityPose,
-        twist: Optional[EntityTwist] = None,
+        twist: EntityTwist | None = None,
         world: str = "default"
     ) -> bool:
         """Set entity state using Classic Gazebo API."""
-        import asyncio
 
         client = self._get_set_state_client()
 
-        from gazebo_msgs.srv import SetEntityState
         from gazebo_msgs.msg import EntityState
+        from gazebo_msgs.srv import SetEntityState
 
         request = SetEntityState.Request()
         request.state = EntityState()
@@ -419,7 +413,7 @@ class ClassicGazeboAdapter(GazeboInterface):
     async def list_entities(
         self,
         world: str = "default"
-    ) -> List[str]:
+    ) -> list[str]:
         """List all entities from model_states topic."""
         self._ensure_model_states_subscriber()
 
@@ -450,7 +444,6 @@ class ClassicGazeboAdapter(GazeboInterface):
 
     async def pause_simulation(self, world: str = "default") -> bool:
         """Pause physics simulation."""
-        import asyncio
 
         client = self._get_pause_client()
 
@@ -468,7 +461,6 @@ class ClassicGazeboAdapter(GazeboInterface):
 
     async def unpause_simulation(self, world: str = "default") -> bool:
         """Unpause physics simulation."""
-        import asyncio
 
         client = self._get_unpause_client()
 
@@ -486,7 +478,6 @@ class ClassicGazeboAdapter(GazeboInterface):
 
     async def reset_simulation(self, world: str = "default") -> bool:
         """Reset simulation to initial state."""
-        import asyncio
 
         client = self._get_reset_simulation_client()
 
@@ -504,7 +495,6 @@ class ClassicGazeboAdapter(GazeboInterface):
 
     async def reset_world(self, world: str = "default") -> bool:
         """Reset world to initial state."""
-        import asyncio
 
         client = self._get_reset_world_client()
 
@@ -563,7 +553,7 @@ class ClassicGazeboAdapter(GazeboInterface):
         model: str,
         points: list,
         world: str = "default",
-        joint_names: Optional[List[str]] = None,
+        joint_names: list[str] | None = None,
     ) -> bool:
         """Not implemented for Classic Gazebo (deprecated backend)."""
         raise NotImplementedError(
@@ -574,13 +564,13 @@ class ClassicGazeboAdapter(GazeboInterface):
     # Classic is deprecated; the sensor one-shot + parameter surfaces are
     # Modern-only. These raise NotImplementedError rather than silently no-op.
 
-    async def list_sensors(self, world: str = "default") -> List[Dict[str, Any]]:
+    async def list_sensors(self, world: str = "default") -> list[dict[str, Any]]:
         """Not implemented for Classic Gazebo (deprecated backend)."""
         raise NotImplementedError(
             "list_sensors() not implemented for backend 'classic'"
         )
 
-    async def sensor_snapshot(self, topic: str, world: str = "default") -> Dict[str, Any]:
+    async def sensor_snapshot(self, topic: str, world: str = "default") -> dict[str, Any]:
         """Not implemented for Classic Gazebo (deprecated backend)."""
         raise NotImplementedError(
             "sensor_snapshot() not implemented for backend 'classic'"
@@ -592,19 +582,19 @@ class ClassicGazeboAdapter(GazeboInterface):
         resolution: str = "640x480",
         quality: int = 60,
         world: str = "default",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Not implemented for Classic Gazebo (deprecated backend)."""
         raise NotImplementedError(
             "sensor_camera_image() not implemented for backend 'classic'"
         )
 
-    async def param_list(self, world: str = "default") -> List[str]:
+    async def param_list(self, world: str = "default") -> list[str]:
         """Not implemented for Classic Gazebo (deprecated backend)."""
         raise NotImplementedError(
             "param_list() not implemented for backend 'classic'"
         )
 
-    async def param_get(self, name: str, world: str = "default") -> Dict[str, Any]:
+    async def param_get(self, name: str, world: str = "default") -> dict[str, Any]:
         """Not implemented for Classic Gazebo (deprecated backend)."""
         raise NotImplementedError(
             "param_get() not implemented for backend 'classic'"

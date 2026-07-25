@@ -8,14 +8,7 @@ pure argparse assertions against ``fastmcp_server._build_parser`` — no server 
 booted, no socket is opened, no backend is touched.
 """
 
-import sys
-from pathlib import Path
-
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-from gazebo_mcp.fastmcp_server import (  # noqa: E402
+from gazebo_mcp.fastmcp_server import (
     DEFAULT_HTTP_HOST,
     DEFAULT_HTTP_PORT,
     _build_parser,

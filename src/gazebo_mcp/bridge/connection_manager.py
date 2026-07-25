@@ -12,17 +12,13 @@ Manages ROS2 node lifecycle, connection state, and health monitoring:
 This is a CRITICAL component - all ROS2 communication goes through this manager.
 """
 
-import time
 import threading
-from enum import Enum
-from typing import Optional, Callable
+import time
+from collections.abc import Callable
 from contextlib import contextmanager
+from enum import Enum
 
-from ..utils.exceptions import (
-    ROS2NotConnectedError,
-    ROS2ConnectionLostError,
-    ROS2NodeError
-)
+from ..utils.exceptions import ROS2ConnectionLostError, ROS2NodeError, ROS2NotConnectedError
 from ..utils.logger import get_logger
 
 
@@ -83,7 +79,7 @@ class ConnectionManager:
         self._executor = None
 
         self._reconnect_count = 0
-        self._health_check_thread: Optional[threading.Thread] = None
+        self._health_check_thread: threading.Thread | None = None
         self._health_check_stop = threading.Event()
 
         self._on_connected_callbacks = []
@@ -105,7 +101,7 @@ class ConnectionManager:
             if self._state != new_state:
                 old_state = self._state
                 self._state = new_state
-                self.logger.info(f"Connection state changed", old=old_state.value, new=new_state.value)
+                self.logger.info("Connection state changed", old=old_state.value, new=new_state.value)
 
                 # Trigger callbacks:
                 if new_state == ConnectionState.CONNECTED:

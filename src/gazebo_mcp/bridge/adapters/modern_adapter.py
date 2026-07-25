@@ -5,24 +5,19 @@ Full implementation for Modern Gazebo (Fortress/Garden/Harmonic).
 Uses ros_gz_interfaces package for ROS 2 integration.
 """
 
-import time
 import asyncio
-from typing import Dict, List, Optional, Any
-from geometry_msgs.msg import Pose, Twist, Vector3, Quaternion, Point
+from typing import Any
 
-from ..gazebo_interface import (
-    GazeboInterface,
-    EntityPose,
-    EntityTwist,
-    WorldInfo
-)
+from geometry_msgs.msg import Point, Pose, Quaternion, Vector3
+
 from ...utils.exceptions import (
     GazeboNotRunningError,
-    GazeboTimeoutError,
     GazeboServiceError,
+    GazeboTimeoutError,
     ModelNotFoundError,
 )
 from ...utils.logger import get_logger
+from ..gazebo_interface import EntityPose, EntityTwist, GazeboInterface, WorldInfo
 
 
 class ModernGazeboAdapter(GazeboInterface):
@@ -52,10 +47,10 @@ class ModernGazeboAdapter(GazeboInterface):
         self.logger = get_logger("modern_adapter")
 
         # Lazy-initialized service clients (per-world)
-        self._spawn_clients: Dict[str, Any] = {}
-        self._delete_clients: Dict[str, Any] = {}
-        self._set_pose_clients: Dict[str, Any] = {}
-        self._control_clients: Dict[str, Any] = {}
+        self._spawn_clients: dict[str, Any] = {}
+        self._delete_clients: dict[str, Any] = {}
+        self._set_pose_clients: dict[str, Any] = {}
+        self._control_clients: dict[str, Any] = {}
 
         # Pose readback (P0-B-real): read the NAME-CARRYING gz-transport Pose_V
         # directly (see get_entity_state / _read_pose_via_gz). The earlier
@@ -65,7 +60,7 @@ class ModernGazeboAdapter(GazeboInterface):
         # Actuation publishers (P1), cached per fully-qualified topic name.
         # Keys are topic strings (e.g. "/world/default/wrench",
         # "/model/jetank/joint/arm_base_to_long_joint/cmd_pos").
-        self._publishers: Dict[str, Any] = {}
+        self._publishers: dict[str, Any] = {}
 
         self.logger.info(f"Initialized Modern Gazebo adapter for world '{default_world}'")
 
@@ -218,8 +213,8 @@ class ModernGazeboAdapter(GazeboInterface):
         client = self._get_spawn_client(world)
 
         # Create Modern Gazebo request
-        from ros_gz_interfaces.srv import SpawnEntity
         from ros_gz_interfaces.msg import EntityFactory
+        from ros_gz_interfaces.srv import SpawnEntity
 
         request = SpawnEntity.Request()
         request.entity_factory = EntityFactory()
@@ -263,8 +258,8 @@ class ModernGazeboAdapter(GazeboInterface):
         """
         client = self._get_delete_client(world)
 
-        from ros_gz_interfaces.srv import DeleteEntity
         from ros_gz_interfaces.msg import Entity
+        from ros_gz_interfaces.srv import DeleteEntity
 
         request = DeleteEntity.Request()
         request.entity = Entity()
@@ -291,7 +286,7 @@ class ModernGazeboAdapter(GazeboInterface):
         self,
         name: str,
         world: str = "default"
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Get entity state (pose) from Modern Gazebo.
 
@@ -330,7 +325,7 @@ class ModernGazeboAdapter(GazeboInterface):
             "twist": {"linear": [0.0, 0.0, 0.0], "angular": [0.0, 0.0, 0.0]},
         }
 
-    def _read_pose_via_gz(self, name: str, world: str) -> Optional[Dict[str, Any]]:
+    def _read_pose_via_gz(self, name: str, world: str) -> dict[str, Any] | None:
         """Read one entity's pose from the name-carrying gz-transport ``Pose_V``.
 
         Shells out to ``gz topic -e -n 1 --json-output -t /world/{world}/pose/info``
@@ -390,7 +385,7 @@ class ModernGazeboAdapter(GazeboInterface):
         self,
         name: str,
         pose: EntityPose,
-        twist: Optional[EntityTwist] = None,
+        twist: EntityTwist | None = None,
         world: str = "default"
     ) -> bool:
         """
@@ -416,8 +411,8 @@ class ModernGazeboAdapter(GazeboInterface):
 
         client = self._get_set_pose_client(world)
 
-        from ros_gz_interfaces.srv import SetEntityPose
         from ros_gz_interfaces.msg import Entity
+        from ros_gz_interfaces.srv import SetEntityPose
 
         request = SetEntityPose.Request()
         request.entity = Entity()
@@ -444,7 +439,7 @@ class ModernGazeboAdapter(GazeboInterface):
     async def list_entities(
         self,
         world: str = "default"
-    ) -> List[str]:
+    ) -> list[str]:
         """
         List all entities in Modern Gazebo world.
 
@@ -457,8 +452,8 @@ class ModernGazeboAdapter(GazeboInterface):
         Returns:
             List of entity names (top-level models only)
         """
-        import subprocess
         import re
+        import subprocess
 
         service_name = f'/world/{world}/scene/info'
 
@@ -561,8 +556,8 @@ class ModernGazeboAdapter(GazeboInterface):
         """
         client = self._get_control_client(world)
 
-        from ros_gz_interfaces.srv import ControlWorld
         from ros_gz_interfaces.msg import WorldControl
+        from ros_gz_interfaces.srv import ControlWorld
 
         request = ControlWorld.Request()
         request.world_control = WorldControl()
@@ -593,8 +588,8 @@ class ModernGazeboAdapter(GazeboInterface):
         """
         client = self._get_control_client(world)
 
-        from ros_gz_interfaces.srv import ControlWorld
         from ros_gz_interfaces.msg import WorldControl
+        from ros_gz_interfaces.srv import ControlWorld
 
         request = ControlWorld.Request()
         request.world_control = WorldControl()
@@ -625,8 +620,8 @@ class ModernGazeboAdapter(GazeboInterface):
         """
         client = self._get_control_client(world)
 
-        from ros_gz_interfaces.srv import ControlWorld
         from ros_gz_interfaces.msg import WorldControl, WorldReset
+        from ros_gz_interfaces.srv import ControlWorld
 
         request = ControlWorld.Request()
         request.world_control = WorldControl()
@@ -661,8 +656,8 @@ class ModernGazeboAdapter(GazeboInterface):
         """
         client = self._get_control_client(world)
 
-        from ros_gz_interfaces.srv import ControlWorld
         from ros_gz_interfaces.msg import WorldControl, WorldReset
+        from ros_gz_interfaces.srv import ControlWorld
 
         request = ControlWorld.Request()
         request.world_control = WorldControl()
@@ -735,8 +730,8 @@ class ModernGazeboAdapter(GazeboInterface):
         Returns:
             True if the message was published.
         """
-        from ros_gz_interfaces.msg import EntityWrench, Entity
-        from geometry_msgs.msg import Wrench, Vector3
+        from geometry_msgs.msg import Wrench
+        from ros_gz_interfaces.msg import Entity, EntityWrench
 
         topic = f"/world/{world}/wrench"
         pub = self._get_publisher(topic, EntityWrench)
@@ -831,7 +826,7 @@ class ModernGazeboAdapter(GazeboInterface):
         model: str,
         points: list,
         world: str = "default",
-        joint_names: Optional[List[str]] = None,
+        joint_names: list[str] | None = None,
     ) -> bool:
         """
         Command a joint trajectory by publishing
@@ -905,12 +900,12 @@ class ModernGazeboAdapter(GazeboInterface):
             True if wrench applied successfully
         """
         try:
+            from geometry_msgs.msg import Vector3, Wrench
             from ros_gz_interfaces.srv import ApplyLinkWrench
-            from geometry_msgs.msg import Wrench, Vector3
 
             service_name = f"/world/{world}/apply_link_wrench"
             if not hasattr(self, "_wrench_clients"):
-                self._wrench_clients: Dict[str, Any] = {}
+                self._wrench_clients: dict[str, Any] = {}
 
             if world not in self._wrench_clients:
                 self._wrench_clients[world] = self.node.create_client(
@@ -947,7 +942,7 @@ class ModernGazeboAdapter(GazeboInterface):
 
     async def step(
         self, steps: int = 1, world: str = "default", progress_cb=None
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Advance the simulation by a fixed number of physics steps.
 
@@ -973,8 +968,8 @@ class ModernGazeboAdapter(GazeboInterface):
 
         client = self._get_control_client(world)
 
-        from ros_gz_interfaces.srv import ControlWorld
         from ros_gz_interfaces.msg import WorldControl
+        from ros_gz_interfaces.srv import ControlWorld
 
         request = ControlWorld.Request()
         request.world_control = WorldControl()
@@ -1005,8 +1000,8 @@ class ModernGazeboAdapter(GazeboInterface):
 
     async def set_physics(
         self,
-        step_size: Optional[float] = None,
-        rtf: Optional[float] = None,
+        step_size: float | None = None,
+        rtf: float | None = None,
         world: str = "default",
     ) -> bool:
         """
@@ -1108,7 +1103,7 @@ class ModernGazeboAdapter(GazeboInterface):
     # Where a real mechanism isn't wired we return an honest best-effort result
     # or raise — we never fabricate success.
 
-    async def list_sensors(self, world: str = "default") -> List[Dict[str, Any]]:
+    async def list_sensors(self, world: str = "default") -> list[dict[str, Any]]:
         """
         Discover sensors in the world (best-effort, DEFERRED/write-only).
 
@@ -1126,11 +1121,11 @@ class ModernGazeboAdapter(GazeboInterface):
         # TODO(P2-real): enrich descriptors via /world/<w>/scene/info and verify
         #   against a live Harmonic graph; add per-sensor "health" from topic Hz.
         """
-        import subprocess
         import re
+        import subprocess
 
         # Map a topic to a coarse sensor type by conventional naming.
-        def _classify(topic: str) -> Optional[str]:
+        def _classify(topic: str) -> str | None:
             t = topic.lower()
             if "scan" in t or "lidar" in t or "laser" in t:
                 return "lidar"
@@ -1142,7 +1137,7 @@ class ModernGazeboAdapter(GazeboInterface):
                 return "gps"
             return None
 
-        topics: List[str] = []
+        topics: list[str] = []
         for cli in ("gz", "ign"):
             try:
                 result = subprocess.run(
@@ -1167,7 +1162,7 @@ class ModernGazeboAdapter(GazeboInterface):
                 self.logger.warning(f"Error listing topics via {cli}: {e}")
                 continue
 
-        sensors: List[Dict[str, Any]] = []
+        sensors: list[dict[str, Any]] = []
         for topic in topics:
             stype = _classify(topic)
             if stype is None:
@@ -1192,7 +1187,7 @@ class ModernGazeboAdapter(GazeboInterface):
             )
         return sensors
 
-    async def sensor_snapshot(self, topic: str, world: str = "default") -> Dict[str, Any]:
+    async def sensor_snapshot(self, topic: str, world: str = "default") -> dict[str, Any]:
         """
         Read the latest sample on ``topic`` via a one-shot
         ``gz topic -e -n 1 --json-output``.
@@ -1216,14 +1211,13 @@ class ModernGazeboAdapter(GazeboInterface):
             raise KeyError(topic)
         return sample
 
-    def _gz_snapshot(self, topic: str) -> Optional[Dict[str, Any]]:
+    def _gz_snapshot(self, topic: str) -> dict[str, Any] | None:
         """One-shot ``gz topic -e -n 1 --json-output`` read of ``topic``.
 
         Returns a typed ``{"topic","format":"gz-json","sample":<dict>,"typed":True}``
         on success, a raw-text fallback (``typed:False``) if JSON parsing fails,
         or ``None`` if nothing was read (topic silent / absent).
         """
-        import json
         import subprocess
 
         for cli in ("gz", "ign"):
@@ -1252,7 +1246,7 @@ class ModernGazeboAdapter(GazeboInterface):
         return None
 
     @staticmethod
-    def _parse_last_json_object(text: str) -> Optional[Dict[str, Any]]:
+    def _parse_last_json_object(text: str) -> dict[str, Any] | None:
         """Return the LAST complete top-level JSON object in ``text``.
 
         ``gz topic -e -n 1 --json-output`` normally prints exactly one object, but
@@ -1297,7 +1291,7 @@ class ModernGazeboAdapter(GazeboInterface):
         resolution: str = "640x480",
         quality: int = 60,
         world: str = "default",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Capture one camera frame from ``topic`` (DEFERRED/write-only).
 
@@ -1333,7 +1327,7 @@ class ModernGazeboAdapter(GazeboInterface):
     def _param_registry(self, world: str) -> str:
         return f"/world/{world}"
 
-    async def param_list(self, world: str = "default") -> List[str]:
+    async def param_list(self, world: str = "default") -> list[str]:
         """List declared parameters via ``gz param -r /world/<w> -l``.
 
         Returns the parameter names (``[]`` when the world declares none, which is
@@ -1343,7 +1337,7 @@ class ModernGazeboAdapter(GazeboInterface):
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(None, self._gz_param_list, world)
 
-    def _gz_param_list(self, world: str) -> List[str]:
+    def _gz_param_list(self, world: str) -> list[str]:
         import subprocess
 
         reg = self._param_registry(world)
@@ -1357,7 +1351,7 @@ class ModernGazeboAdapter(GazeboInterface):
                     continue
                 if "No parameters available" in result.stdout:
                     return []
-                names: List[str] = []
+                names: list[str] = []
                 for line in result.stdout.splitlines():
                     s = line.strip()
                     # Skip blanks + the "Listing parameters, registry ..." header
@@ -1376,7 +1370,7 @@ class ModernGazeboAdapter(GazeboInterface):
                 continue
         return []
 
-    async def param_get(self, name: str, world: str = "default") -> Dict[str, Any]:
+    async def param_get(self, name: str, world: str = "default") -> dict[str, Any]:
         """Get one parameter via ``gz param -r /world/<w> -g -n <name>``.
 
         Raises ``KeyError`` when the parameter is not declared / the CLI reports
@@ -1391,7 +1385,7 @@ class ModernGazeboAdapter(GazeboInterface):
             raise KeyError(name)
         return result
 
-    def _gz_param_get(self, name: str, world: str) -> Optional[Dict[str, Any]]:
+    def _gz_param_get(self, name: str, world: str) -> dict[str, Any] | None:
         import subprocess
 
         reg = self._param_registry(world)
@@ -1416,8 +1410,8 @@ class ModernGazeboAdapter(GazeboInterface):
                 # format OMITS ``data:`` for a default/false value, so its absence
                 # means the type's default. Type is on the ``Parameter type [..]``
                 # line.
-                gz_type: Optional[str] = None
-                data_val: Optional[str] = None
+                gz_type: str | None = None
+                data_val: str | None = None
                 for line in out.splitlines():
                     s = line.strip()
                     if s.startswith("Parameter type ["):
@@ -1475,7 +1469,7 @@ class ModernGazeboAdapter(GazeboInterface):
         return "gz.msgs.StringMsg", f'data: "{s}"'
 
     @staticmethod
-    def _decode_param_value(gz_type: str, data_val: Optional[str]) -> Any:
+    def _decode_param_value(gz_type: str, data_val: str | None) -> Any:
         """Decode a ``gz param -g`` ``data:`` value into a typed Python value by
         the reported gz message type. ``data_val is None`` means proto3 omitted
         the field (a default / false value) -> return the type's zero value."""

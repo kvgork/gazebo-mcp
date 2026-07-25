@@ -67,16 +67,16 @@ echo ""
 
 # Check 3: Project structure
 echo -e "${BLUE}[3/10] Checking project files...${NC}"
-if [ -f "$SCRIPT_DIR/src/gazebo_mcp/server.py" ]; then
-    check_pass "Server source files found"
+if [ -f "$SCRIPT_DIR/src/gazebo_mcp/fastmcp_server.py" ]; then
+    check_pass "Server entry point found"
 else
-    check_fail "Server source files missing"
+    check_fail "Server entry point missing (src/gazebo_mcp/fastmcp_server.py)"
 fi
 
-if [ -f "$SCRIPT_DIR/gz_mcp_server/server/server.py" ]; then
-    check_pass "MCP server implementation found"
+if [ -f "$SCRIPT_DIR/src/gazebo_mcp/server/app.py" ]; then
+    check_pass "Unified FastMCP app found"
 else
-    check_fail "MCP server implementation missing"
+    check_fail "Unified FastMCP app missing (src/gazebo_mcp/server/app.py)"
 fi
 
 if [ -f "$SCRIPT_DIR/requirements.txt" ]; then
@@ -88,7 +88,9 @@ echo ""
 
 # Check 4: Python dependencies
 echo -e "${BLUE}[4/10] Checking Python dependencies...${NC}"
-REQUIRED_PACKAGES=("mcp" "pydantic" "pyyaml" "numpy" "pillow" "aiohttp")
+# Import names, not distribution names — pyyaml imports as `yaml`. Keep this in
+# sync with [project].dependencies in pyproject.toml.
+REQUIRED_PACKAGES=("mcp" "pydantic" "yaml")
 
 for package in "${REQUIRED_PACKAGES[@]}"; do
     if $PYTHON_CMD -c "import $package" 2>/dev/null; then

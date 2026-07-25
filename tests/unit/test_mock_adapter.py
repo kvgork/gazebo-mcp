@@ -5,19 +5,13 @@ P0 acceptance: the MockGazeboAdapter is an honest in-memory backend so the
 Runs under -e dev (no ros_gz). Real-backend equivalents run under -e sim/-e full.
 """
 
-import sys
-from pathlib import Path
-
 import anyio
 import pytest
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-from gazebo_mcp.bridge.gazebo_interface import EntityPose, EntityTwist
 from gazebo_mcp.bridge.adapters.mock_adapter import MockGazeboAdapter
+from gazebo_mcp.bridge.config import GazeboBackend, GazeboConfig
 from gazebo_mcp.bridge.factory import GazeboAdapterFactory
-from gazebo_mcp.bridge.config import GazeboConfig, GazeboBackend
+from gazebo_mcp.bridge.gazebo_interface import EntityPose, EntityTwist
 from gazebo_mcp.utils.exceptions import ModelNotFoundError
 
 

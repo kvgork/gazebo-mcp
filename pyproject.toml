@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gazebo-mcp"
-version = "0.2.0"
+version = "0.3.0"
 description = "ROS2 Model Context Protocol Server for Gazebo Simulation"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -101,6 +101,8 @@ include = '\.pyi?$'
 [tool.ruff]
 line-length = 100
 target-version = "py310"
+
+[tool.ruff.lint]
 select = [
     "E",  # pycodestyle errors
     "W",  # pycodestyle warnings
@@ -116,8 +118,8 @@ ignore = [
     "C901",  # too complex
 ]
 
-[tool.ruff.per-file-ignores]
-"__init__.py" = ["F401"]  # unused imports
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]  # re-exports
 
 [tool.mypy]
 python_version = "3.10"
@@ -134,16 +136,29 @@ strict_equality = true
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
+# SOLE pytest config. A top-level pytest.ini used to shadow this whole block
+# (pytest warns "ignoring pytest config in pyproject.toml") which silently
+# disabled asyncio_mode/minversion/--strict-config. Do not re-add pytest.ini.
 minversion = "7.0"
 addopts = [
     "--strict-markers",
     "--strict-config",
+    "--tb=short",
 ]
 testpaths = ["tests"]
+# Repo root (so `tests.integration.*` helpers import) + src/ (so the package
+# resolves without an editable install). Replaces the hand-rolled
+# `sys.path.insert` preambles that every test module used to carry.
+pythonpath = [".", "src"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 asyncio_mode = "auto"
+markers = [
+    "ros2: requires ROS2 to be sourced",
+    "gazebo: requires a running Gazebo (opt in with --with-gazebo)",
+    "slow: takes more than a second",
+]
 
 [tool.coverage.run]
 source = ["src/gazebo_mcp"]

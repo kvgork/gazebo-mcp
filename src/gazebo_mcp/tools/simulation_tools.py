@@ -8,16 +8,15 @@ Provides functions for controlling simulation physics, time, and state:
 - Get simulation time
 """
 
-import subprocess
 import re
-from typing import Optional, List
+import subprocess
 from datetime import datetime
 
+from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboMCPError
-from gazebo_mcp.utils.validators import validate_positive, validate_timeout
 from gazebo_mcp.utils.logger import get_logger
-from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.utils.validators import validate_positive, validate_timeout
 
 __all__ = [
     "pause_simulation",
@@ -477,7 +476,7 @@ def list_worlds() -> OperationResult:
         )
 
 
-def _discover_worlds() -> List[str]:
+def _discover_worlds() -> list[str]:
     """
     Discover active Gazebo worlds by parsing the service list.
 

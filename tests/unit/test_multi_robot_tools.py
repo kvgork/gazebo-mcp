@@ -13,18 +13,12 @@ Functions covered:
 - enable_multi_robot_collision_avoidance
 """
 
-import math
 
-import pytest
 from unittest.mock import patch
 
-import sys
-from pathlib import Path
+import pytest
 
 # Add src to path:
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
 from gazebo_mcp.tools import multi_robot_tools
 
 
@@ -121,10 +115,10 @@ class TestSpawnRobotFleet:
     def test_spawn_data_shape(self):
         """Concise response data contains expected keys."""
         result = _spawn(count=2)
-        assert set(["fleet_id", "count", "formation", "robots"]).issubset(result.data.keys())
+        assert {"fleet_id", "count", "formation", "robots"}.issubset(result.data.keys())
         for r in result.data["robots"]:
             assert "name" in r
-            assert set(["x", "y", "z", "yaw"]).issubset(r["pose"].keys())
+            assert {"x", "y", "z", "yaw"}.issubset(r["pose"].keys())
 
     def test_spawn_fleet_ids_increment(self):
         """Fleet ids increment as fleets are spawned."""

@@ -12,52 +12,46 @@ This is a CRITICAL component - it provides the actual Gazebo integration.
 REFACTORED (Phase 1B): Now uses adapter pattern for dual Gazebo support.
 """
 
-import time
 import asyncio
+import concurrent.futures
 import queue
 import threading
-import concurrent.futures
-from datetime import datetime
-from typing import Dict, List, Optional, Any, Tuple
+import time
 from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
 
-from .config import GazeboConfig
-from .factory import GazeboAdapterFactory
-from .gazebo_interface import GazeboInterface, EntityPose, EntityTwist
-
-from ..utils.exceptions import (
-    ActuationBoundsExceeded,
-    GazeboNotRunningError,
-    GazeboTimeoutError,
-    ModelNotFoundError,
-    ModelSpawnError,
-    ModelDeleteError,
-    ROS2ServiceError,
-    ROS2TopicError
-)
 from ..utils.actuation_bounds import (
     BoundsConfig,
     PersistentWrenchRegistry,
     RateLimiter,
-    enforce_wrench,
     enforce_joint,
     enforce_trajectory,
+    enforce_wrench,
+)
+from ..utils.exceptions import (
+    ActuationBoundsExceeded,
+    GazeboNotRunningError,
+    GazeboTimeoutError,
+    ModelDeleteError,
+    ModelNotFoundError,
+    ModelSpawnError,
+    ROS2ServiceError,
+    ROS2TopicError,
 )
 from ..utils.logger import get_logger
-from ..utils.converters import pose_to_dict, dict_to_pose
-from ..utils.validators import (
-    validate_model_name,
-    validate_position,
-    validate_timeout
-)
+from ..utils.validators import validate_model_name, validate_timeout
+from .config import GazeboConfig
+from .factory import GazeboAdapterFactory
+from .gazebo_interface import EntityPose, EntityTwist, GazeboInterface
 
 
 @dataclass
 class ModelState:
     """Model state information."""
     name: str
-    pose: Dict[str, Any]
-    twist: Optional[Dict[str, Any]] = None
+    pose: dict[str, Any]
+    twist: dict[str, Any] | None = None
     state: str = "active"
 
 
@@ -92,8 +86,8 @@ class GazeboBridgeNode:
     def __init__(
         self,
         ros2_node,
-        config: Optional[GazeboConfig] = None,
-        adapter: Optional[GazeboInterface] = None,
+        config: GazeboConfig | None = None,
+        adapter: GazeboInterface | None = None,
         world: str = "default"
     ):
         """
@@ -211,10 +205,10 @@ class GazeboBridgeNode:
         try:
             future = asyncio.run_coroutine_threadsafe(coro, self._async_loop)
             return future.result(timeout=timeout)
-        except concurrent.futures.TimeoutError:
-            raise GazeboTimeoutError("async_operation", timeout)
+        except concurrent.futures.TimeoutError as err:
+            raise GazeboTimeoutError("async_operation", timeout) from err
 
-    def _dict_to_entity_pose(self, pose_dict: Dict[str, Any]) -> EntityPose:
+    def _dict_to_entity_pose(self, pose_dict: dict[str, Any]) -> EntityPose:
         """
         Convert pose dictionary to EntityPose.
 
@@ -241,7 +235,7 @@ class GazeboBridgeNode:
             )
         )
 
-    def _dict_to_entity_twist(self, twist_dict: Dict[str, Any]) -> EntityTwist:
+    def _dict_to_entity_twist(self, twist_dict: dict[str, Any]) -> EntityTwist:
         """
         Convert twist dictionary to EntityTwist.
 
@@ -349,10 +343,10 @@ class GazeboBridgeNode:
         self,
         name: str,
         xml_content: str,
-        pose: Optional[Dict[str, Any]] = None,
+        pose: dict[str, Any] | None = None,
         reference_frame: str = "world",
         timeout: float = 10.0,
-        world: Optional[str] = None
+        world: str | None = None
     ) -> bool:
         """
         Spawn an entity in Gazebo.
@@ -428,7 +422,7 @@ class GazeboBridgeNode:
         self,
         name: str,
         timeout: float = 10.0,
-        world: Optional[str] = None
+        world: str | None = None
     ) -> bool:
         """
         Delete an entity from Gazebo.
@@ -492,11 +486,11 @@ class GazeboBridgeNode:
     def set_entity_state(
         self,
         name: str,
-        pose: Optional[Dict[str, Any]] = None,
-        twist: Optional[Dict[str, Any]] = None,
+        pose: dict[str, Any] | None = None,
+        twist: dict[str, Any] | None = None,
         reference_frame: str = "world",
         timeout: float = 10.0,
-        world: Optional[str] = None
+        world: str | None = None
     ) -> bool:
         """
         Set entity state (pose and/or twist) in Gazebo.
@@ -587,8 +581,8 @@ class GazeboBridgeNode:
     def get_model_list(
         self,
         timeout: float = 5.0,
-        world: Optional[str] = None
-    ) -> List[ModelState]:
+        world: str | None = None
+    ) -> list[ModelState]:
         """
         Get list of models in Gazebo.
 
@@ -658,7 +652,7 @@ class GazeboBridgeNode:
                             state="unknown"
                         ))
 
-                self.logger.info(f"Retrieved model list", count=len(models), world=world)
+                self.logger.info("Retrieved model list", count=len(models), world=world)
                 return models
 
             except Exception as e:
@@ -670,8 +664,8 @@ class GazeboBridgeNode:
         self,
         name: str,
         timeout: float = 5.0,
-        world: Optional[str] = None
-    ) -> Optional[ModelState]:
+        world: str | None = None
+    ) -> ModelState | None:
         """
         Get state of a specific model.
 
@@ -713,7 +707,7 @@ class GazeboBridgeNode:
             return None
         except Exception as e:
             self.logger.warning(
-                f"Failed to get model state",
+                "Failed to get model state",
                 model=name,
                 error=str(e)
             )
@@ -724,7 +718,7 @@ class GazeboBridgeNode:
     def pause_physics(
         self,
         timeout: float = 5.0,
-        world: Optional[str] = None
+        world: str | None = None
     ) -> bool:
         """
         Pause Gazebo physics simulation.
@@ -752,13 +746,13 @@ class GazeboBridgeNode:
                 self.logger.info("Paused physics", world=world)
             return success
         except Exception as e:
-            self.logger.error(f"Failed to pause physics", error=str(e))
+            self.logger.error("Failed to pause physics", error=str(e))
             return False
 
     def unpause_physics(
         self,
         timeout: float = 5.0,
-        world: Optional[str] = None
+        world: str | None = None
     ) -> bool:
         """
         Unpause Gazebo physics simulation.
@@ -786,7 +780,7 @@ class GazeboBridgeNode:
                 self.logger.info("Unpaused physics", world=world)
             return success
         except Exception as e:
-            self.logger.error(f"Failed to unpause physics", error=str(e))
+            self.logger.error("Failed to unpause physics", error=str(e))
             return False
 
     # Simulation control:
@@ -794,7 +788,7 @@ class GazeboBridgeNode:
     def reset_simulation(
         self,
         timeout: float = 10.0,
-        world: Optional[str] = None
+        world: str | None = None
     ) -> bool:
         """
         Reset Gazebo simulation to initial state.
@@ -822,13 +816,13 @@ class GazeboBridgeNode:
                 self.logger.info("Reset simulation", world=world)
             return success
         except Exception as e:
-            self.logger.error(f"Failed to reset simulation", error=str(e))
+            self.logger.error("Failed to reset simulation", error=str(e))
             return False
 
     def reset_world(
         self,
         timeout: float = 10.0,
-        world: Optional[str] = None
+        world: str | None = None
     ) -> bool:
         """
         Reset world to initial state (models + physics).
@@ -856,7 +850,7 @@ class GazeboBridgeNode:
                 self.logger.info("Reset world", world=world)
             return success
         except Exception as e:
-            self.logger.error(f"Failed to reset world", error=str(e))
+            self.logger.error("Failed to reset world", error=str(e))
             return False
 
     # TF (Transform) operations:
@@ -866,7 +860,7 @@ class GazeboBridgeNode:
         target_frame: str,
         source_frame: str,
         timeout: float = 1.0
-    ) -> Optional[Dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """
         Get transform between two frames.
 
@@ -895,7 +889,7 @@ class GazeboBridgeNode:
 
         # Lookup transform:
         try:
-            from rclpy.time import Time, Duration
+            from rclpy.time import Duration, Time
             transform_stamped = self._tf_buffer.lookup_transform(
                 target_frame,
                 source_frame,
@@ -909,7 +903,7 @@ class GazeboBridgeNode:
 
         except Exception as e:
             self.logger.warning(
-                f"Failed to get transform",
+                "Failed to get transform",
                 target=target_frame,
                 source=source_frame,
                 error=str(e)
@@ -950,14 +944,14 @@ class GazeboBridgeNode:
                 callback,
                 qos_profile
             )
-            self.logger.info(f"Subscribed to topic", topic=topic_name)
+            self.logger.info("Subscribed to topic", topic=topic_name)
             return subscription
         except Exception as e:
             raise ROS2TopicError(topic_name, f"Failed to subscribe: {e}") from e
 
     # Simulation stats:
 
-    def get_simulation_stats(self) -> Dict[str, Any]:
+    def get_simulation_stats(self) -> dict[str, Any]:
         """
         Get live simulation time stats from /clock.
 
@@ -995,7 +989,7 @@ class GazeboBridgeNode:
         force: tuple = (0.0, 0.0, 0.0),
         torque: tuple = (0.0, 0.0, 0.0),
         duration: float = 0.1,
-        world: Optional[str] = None,
+        world: str | None = None,
     ) -> bool:
         """
         Apply a wrench (force + torque) to a model.
@@ -1042,8 +1036,8 @@ class GazeboBridgeNode:
     # Simulation timing / physics control (P0-B):
 
     async def step(
-        self, steps: int = 1, world: Optional[str] = None, progress_cb=None
-    ) -> Dict[str, Any]:
+        self, steps: int = 1, world: str | None = None, progress_cb=None
+    ) -> dict[str, Any]:
         """
         Advance the simulation by a fixed number of physics steps.
 
@@ -1067,9 +1061,9 @@ class GazeboBridgeNode:
 
     async def set_physics(
         self,
-        step_size: Optional[float] = None,
-        rtf: Optional[float] = None,
-        world: Optional[str] = None,
+        step_size: float | None = None,
+        rtf: float | None = None,
+        world: str | None = None,
     ) -> bool:
         """
         Set physics step size and/or real-time factor (async passthrough).
@@ -1088,7 +1082,7 @@ class GazeboBridgeNode:
             step_size=step_size, rtf=rtf, world=world
         )
 
-    async def seed(self, value: int, world: Optional[str] = None) -> bool:
+    async def seed(self, value: int, world: str | None = None) -> bool:
         """
         Set the simulation random seed (async passthrough).
 
@@ -1113,7 +1107,7 @@ class GazeboBridgeNode:
         torque: tuple = (0.0, 0.0, 0.0),
         duration: float = 0.0,
         persistent: bool = False,
-        world: Optional[str] = None,
+        world: str | None = None,
     ) -> bool:
         """
         Apply a wrench to an entity via the wrench topic (async passthrough).
@@ -1182,7 +1176,7 @@ class GazeboBridgeNode:
             self._wrench_registry.clear(entity, world)
         return ok
 
-    async def clear_wrench(self, entity: str, world: Optional[str] = None) -> bool:
+    async def clear_wrench(self, entity: str, world: str | None = None) -> bool:
         """
         Clear a persistent wrench on an entity (async passthrough).
 
@@ -1206,9 +1200,9 @@ class GazeboBridgeNode:
         joint: str,
         mode: str,
         value: float,
-        world: Optional[str] = None,
+        world: str | None = None,
         *,
-        limits: Optional[Tuple[float, float]] = None,
+        limits: tuple[float, float] | None = None,
     ) -> bool:
         """
         Command a single joint in pos/vel/force mode (async passthrough).
@@ -1244,7 +1238,7 @@ class GazeboBridgeNode:
         self,
         model: str,
         points: list,
-        world: Optional[str] = None,
+        world: str | None = None,
         *,
         limits=None,
         joint_names=None,
@@ -1302,7 +1296,7 @@ class GazeboBridgeNode:
 
     # Sensors + parameters (P2):
 
-    async def list_sensors(self, world: Optional[str] = None) -> List[Dict[str, Any]]:
+    async def list_sensors(self, world: str | None = None) -> list[dict[str, Any]]:
         """
         List sensors in the world (async passthrough).
 
@@ -1318,8 +1312,8 @@ class GazeboBridgeNode:
         return await self.adapter.list_sensors(world=world)
 
     async def sensor_snapshot(
-        self, topic: str, world: Optional[str] = None
-    ) -> Dict[str, Any]:
+        self, topic: str, world: str | None = None
+    ) -> dict[str, Any]:
         """
         Get the latest typed sample for the sensor at ``topic`` (async passthrough).
 
@@ -1342,8 +1336,8 @@ class GazeboBridgeNode:
         topic: str,
         resolution: str = "640x480",
         quality: int = 60,
-        world: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        world: str | None = None,
+    ) -> dict[str, Any]:
         """
         Get a single encoded image from the camera at ``topic`` (async passthrough).
 
@@ -1365,7 +1359,7 @@ class GazeboBridgeNode:
             topic=topic, resolution=resolution, quality=quality, world=world
         )
 
-    async def param_list(self, world: Optional[str] = None) -> List[str]:
+    async def param_list(self, world: str | None = None) -> list[str]:
         """
         List simulation parameter names (async passthrough).
 
@@ -1379,7 +1373,7 @@ class GazeboBridgeNode:
             world = self.world
         return await self.adapter.param_list(world=world)
 
-    async def param_get(self, name: str, world: Optional[str] = None) -> Dict[str, Any]:
+    async def param_get(self, name: str, world: str | None = None) -> dict[str, Any]:
         """
         Get a single parameter's value (async passthrough).
 
@@ -1398,7 +1392,7 @@ class GazeboBridgeNode:
         return await self.adapter.param_get(name=name, world=world)
 
     async def param_set(
-        self, name: str, value: Any, world: Optional[str] = None
+        self, name: str, value: Any, world: str | None = None
     ) -> bool:
         """
         Set (or create) a parameter's value (async passthrough).
@@ -1421,7 +1415,7 @@ class GazeboBridgeNode:
         self,
         topic_name: str = "/joint_states",
         timeout: float = 2.0,
-    ) -> Optional[Dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """
         Read joint states via a one-shot topic subscription.
 
@@ -1456,6 +1450,7 @@ class GazeboBridgeNode:
                                     list(msg.position) or [0.0] * len(msg.name),
                                     list(msg.velocity) or [0.0] * len(msg.name),
                                     list(msg.effort) or [0.0] * len(msg.name),
+                                    strict=True,
                                 )
                             ],
                             "topic": topic_name,

@@ -10,7 +10,7 @@ import shutil
 server_cmd = shutil.which('gazebo-mcp-server')
 if not server_cmd:
     # Fall back to running as module
-    server_cmd = [sys.executable, '-m', 'gazebo_mcp.server']
+    server_cmd = [sys.executable, '-m', 'gazebo_mcp']
 else:
     server_cmd = [server_cmd]
 

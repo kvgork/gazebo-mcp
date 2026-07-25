@@ -3,7 +3,7 @@ Lean world-control tools (P0-B).
 
 Framework-agnostic async functions that wrap the GazeboBridgeNode physics/timing
 control surface (``step`` / ``set_physics`` / ``seed``) and return a structured
-``OperationResult``. The FastMCP app (``gz_mcp_server.server.app``) delegates its
+``OperationResult``. The FastMCP app (``gazebo_mcp.server.app``) delegates its
 ``@mcp.tool`` world_* functions to these.
 
 The bridge node's physics methods are ``async`` (passthrough to the adapter), so

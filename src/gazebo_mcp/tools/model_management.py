@@ -7,19 +7,19 @@ Implements the ResultFilter pattern for 98.7% token efficiency.
 Based on MCP code execution efficiency pattern from Anthropic.
 """
 
-from typing import Dict, Any, List, Optional
 from datetime import datetime
+from typing import Any
 from xml.sax.saxutils import escape as xml_escape
 
+from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
 from gazebo_mcp.utils import OperationResult, TokenEstimates
+from gazebo_mcp.utils.converters import euler_to_quaternion
 from gazebo_mcp.utils.exceptions import (
     GazeboMCPError,
     ModelNotFoundError,
 )
-from gazebo_mcp.utils.validators import validate_model_name, validate_position, validate_orientation
-from gazebo_mcp.utils.converters import euler_to_quaternion
 from gazebo_mcp.utils.logger import get_logger
-from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.utils.validators import validate_model_name, validate_orientation, validate_position
 
 _logger = get_logger("model_management")
 
@@ -116,8 +116,8 @@ def list_models(
         )
 
     if response_format == "summary":
-        types = list(set(m.get("type", "unknown") for m in all_models))
-        states = list(set(m.get("state", "unknown") for m in all_models))
+        types = list({m.get("type", "unknown") for m in all_models})
+        states = list({m.get("state", "unknown") for m in all_models})
 
         return OperationResult(
             success=True,
@@ -198,7 +198,7 @@ def spawn_model(
     roll: float = 0.0,
     pitch: float = 0.0,
     yaw: float = 0.0,
-    namespace: Optional[str] = None,
+    namespace: str | None = None,
     world: str = "default",
     geometry: str = "box",
     size: tuple = (1.0, 1.0, 1.0),
@@ -601,7 +601,7 @@ def get_model_state(
                     success=False,
                     error=f"Model '{model_name}' not found",
                     error_code="MODEL_NOT_FOUND",
-                    suggestions=[f"Check model name. Use list_models() to see available models."],
+                    suggestions=["Check model name. Use list_models() to see available models."],
                 )
 
             from gazebo_mcp.utils.converters import quaternion_to_euler
@@ -689,8 +689,8 @@ def get_model_state(
 
 def set_model_state(
     model_name: str,
-    pose: Optional[Dict] = None,
-    twist: Optional[Dict] = None,
+    pose: dict | None = None,
+    twist: dict | None = None,
     reference_frame: str = "world",
     world: str = "default",
 ) -> OperationResult:
@@ -879,8 +879,8 @@ def _estimate_complexity(model_name: str) -> int:
 
 def apply_force(
     model_name: str,
-    force: Optional[Dict[str, float]] = None,
-    torque: Optional[Dict[str, float]] = None,
+    force: dict[str, float] | None = None,
+    torque: dict[str, float] | None = None,
     duration: float = 0.1,
     world: str = "default",
 ) -> OperationResult:
@@ -966,7 +966,7 @@ def apply_force(
         )
 
 
-def _get_mock_models() -> List[Dict[str, Any]]:
+def _get_mock_models() -> list[dict[str, Any]]:
     """Get mock models for fallback when Gazebo is not available."""
     return [
         {

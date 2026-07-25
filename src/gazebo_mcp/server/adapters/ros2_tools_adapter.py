@@ -10,21 +10,11 @@ Exposes ROS2 introspection and interaction tools as MCP tools:
 - get_joint_states: Read current joint positions and velocities
 """
 
-import sys
-from pathlib import Path
-from typing import List
-
-# Add project root to path:
-PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-from gazebo_mcp.tools import ros2_tools
-from gazebo_mcp.tools import model_management
-from gazebo_mcp.utils import OperationResult
-from gz_mcp_server.server.mcp_tool import MCPTool
+from gazebo_mcp.server.mcp_tool import MCPTool
+from gazebo_mcp.tools import model_management, ros2_tools
 
 
-def get_tools() -> List[MCPTool]:
+def get_tools() -> list[MCPTool]:
     """Get MCP tools for ROS2 introspection and interaction."""
     return [
         MCPTool(

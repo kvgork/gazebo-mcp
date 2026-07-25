@@ -6,19 +6,18 @@ Gazebo simulations. Supports debug markers, RViz launch instructions,
 rosbag recording, simulation snapshots, and performance analysis.
 """
 
-from typing import Dict, Any, List, Optional
 from datetime import datetime
+from typing import Any
 
+from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboMCPError
+from gazebo_mcp.utils.logger import get_logger
 from gazebo_mcp.utils.validators import (
     validate_entity_name,
-    validate_positive,
     validate_non_negative,
-    validate_response_format,
+    validate_positive,
 )
-from gazebo_mcp.utils.logger import get_logger
-from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
 
 __all__ = [
     "add_debug_marker",
@@ -38,8 +37,8 @@ __all__ = [
 _logger = get_logger("developer_tools")
 
 # Module-level state dicts:
-_debug_markers: Dict[str, dict] = {}
-_snapshots: Dict[str, dict] = {}
+_debug_markers: dict[str, dict] = {}
+_snapshots: dict[str, dict] = {}
 _recording_state: dict = {
     "active": False,
     "output_path": None,
@@ -129,10 +128,10 @@ def add_debug_marker(
         _debug_markers[marker_id] = marker
 
         if use_real_gazebo():
-            bridge = get_bridge()
-            _logger.info(f"Debug marker added (real mode, visual update via RViz)", marker_id=marker_id)
+            get_bridge()
+            _logger.info("Debug marker added (real mode, visual update via RViz)", marker_id=marker_id)
         else:
-            _logger.info(f"Debug marker added (mock mode)", marker_id=marker_id)
+            _logger.info("Debug marker added (mock mode)", marker_id=marker_id)
 
         if response_format == "concise":
             return OperationResult(
@@ -200,11 +199,11 @@ def clear_debug_markers(marker_id: str = None) -> OperationResult:
                 )
             del _debug_markers[marker_id]
             removed = 1
-            _logger.info(f"Removed debug marker", marker_id=marker_id)
+            _logger.info("Removed debug marker", marker_id=marker_id)
         else:
             removed = len(_debug_markers)
             _debug_markers.clear()
-            _logger.info(f"Cleared all debug markers", count=removed)
+            _logger.info("Cleared all debug markers", count=removed)
 
         return OperationResult(
             success=True,
@@ -270,10 +269,10 @@ def highlight_model(
             color = {"r": 0.0, "g": 1.0, "b": 0.0, "a": 0.8}
 
         if use_real_gazebo():
-            bridge = get_bridge()
-            _logger.info(f"Model highlight requested (real mode)", model=model_name, effect=effect)
+            get_bridge()
+            _logger.info("Model highlight requested (real mode)", model=model_name, effect=effect)
         else:
-            _logger.info(f"Model highlight requested (mock mode)", model=model_name, effect=effect)
+            _logger.info("Model highlight requested (mock mode)", model=model_name, effect=effect)
 
         return OperationResult(
             success=True,
@@ -341,7 +340,7 @@ def launch_rviz(
         else:
             command = "rviz2"
             if robot_model:
-                command += f"  # Then add RobotModel panel with robot_description: /robot_description"
+                command += "  # Then add RobotModel panel with robot_description: /robot_description"
 
         instructions = (
             f"Launch RViz2 with:\n\n"
@@ -745,7 +744,7 @@ def save_snapshot(
         overwritten = name in _snapshots
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             # Real Gazebo: request model states — fall back to mock structure
             models = _get_mock_model_states(include_velocities)
             _logger.warning("Using mock model states for snapshot — real state query not yet implemented")
@@ -762,7 +761,7 @@ def save_snapshot(
         }
 
         _snapshots[name] = snapshot
-        _logger.info(f"Snapshot saved", name=name, model_count=len(models), overwritten=overwritten)
+        _logger.info("Snapshot saved", name=name, model_count=len(models), overwritten=overwritten)
 
         return OperationResult(
             success=True,
@@ -825,10 +824,10 @@ def restore_snapshot(name: str) -> OperationResult:
         snapshot = _snapshots[name]
 
         if use_real_gazebo():
-            bridge = get_bridge()
-            _logger.info(f"Restoring snapshot (real mode)", name=name)
+            get_bridge()
+            _logger.info("Restoring snapshot (real mode)", name=name)
         else:
-            _logger.info(f"Restoring snapshot (mock mode)", name=name)
+            _logger.info("Restoring snapshot (mock mode)", name=name)
 
         return OperationResult(
             success=True,
@@ -1039,7 +1038,7 @@ def identify_bottlenecks(response_format: str = "concise") -> OperationResult:
 # Helper functions:
 
 
-def _get_mock_model_states(include_velocities: bool = True) -> List[Dict[str, Any]]:
+def _get_mock_model_states(include_velocities: bool = True) -> list[dict[str, Any]]:
     """Return mock model state list for snapshot capture."""
     models = [
         {

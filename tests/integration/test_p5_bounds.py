@@ -24,29 +24,22 @@ injected adapter, so no ROS graph and no ``GAZEBO_BACKEND`` env dance is needed.
 """
 
 import math
-import sys
-from pathlib import Path
 
 import anyio
 import pytest
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-from gazebo_mcp.bridge.gazebo_bridge_node import GazeboBridgeNode
 from gazebo_mcp.bridge.adapters.mock_adapter import MockGazeboAdapter
-from gazebo_mcp.bridge.config import GazeboConfig, GazeboBackend
+from gazebo_mcp.bridge.config import GazeboBackend, GazeboConfig
+from gazebo_mcp.bridge.gazebo_bridge_node import GazeboBridgeNode
 from gazebo_mcp.utils.actuation_bounds import (
     BoundsConfig,
-    enforce_wrench,
-    enforce_joint,
-    enforce_trajectory,
     PersistentWrenchRegistry,
     RateLimiter,
+    enforce_joint,
+    enforce_trajectory,
+    enforce_wrench,
 )
 from gazebo_mcp.utils.exceptions import ActuationBoundsExceeded, GazeboMCPError
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -59,7 +52,7 @@ def _cfg(**overrides) -> GazeboConfig:
     registry / strict tests are not incidentally throttled; the dedicated rate
     tests inject their own fake-clock ``RateLimiter``.
     """
-    params = dict(backend=GazeboBackend.MOCK, rate_limit_hz=0.0)
+    params = {"backend": GazeboBackend.MOCK, "rate_limit_hz": 0.0}
     params.update(overrides)
     return GazeboConfig(**params)
 

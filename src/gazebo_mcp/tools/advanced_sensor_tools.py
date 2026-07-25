@@ -12,20 +12,16 @@ instance they return deterministic, useful results.
 """
 
 import os
-from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
+from typing import Any
 
+from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboMCPError
+from gazebo_mcp.utils.logger import get_logger
 from gazebo_mcp.utils.validators import (
     validate_entity_name,
-    validate_positive,
-    validate_non_negative,
-    validate_response_format,
-    validate_position,
 )
-from gazebo_mcp.utils.logger import get_logger
-from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
 
 __all__ = [
     "fuse_sensor_data",
@@ -41,8 +37,8 @@ __all__ = [
 _logger = get_logger("advanced_sensor_tools")
 
 # Module-level state dicts:
-_calibrations: Dict[str, dict] = {}
-_sensor_recordings: Dict[str, dict] = {}
+_calibrations: dict[str, dict] = {}
+_sensor_recordings: dict[str, dict] = {}
 
 # Valid enum sets:
 _VALID_FUSION_TYPES = {"lidar_camera", "multi_lidar", "imu_gps", "camera_depth"}
@@ -85,7 +81,7 @@ def _deprecated(name: str, replacement: str) -> OperationResult:
     )
 
 
-def _deprecation_guard(name: str, replacement: str) -> Optional[OperationResult]:
+def _deprecation_guard(name: str, replacement: str) -> OperationResult | None:
     """Emit the visible deprecation warning, and hard-stop only if flag is OFF.
 
     The ``_logger.warning`` fires at call time REGARDLESS of the
@@ -172,7 +168,7 @@ def fuse_sensor_data(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Sensor fusion requested (real mode)", fusion_type=fusion_type)
             except Exception:
                 _logger.warning("Real fusion path unavailable, falling back to mock", fusion_type=fusion_type)
@@ -262,7 +258,7 @@ def visualize_sensor_data(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Sensor visualization requested (real mode)", sensor=sensor)
             except Exception:
                 _logger.warning("Real visualization path unavailable, falling back to mock", sensor=sensor)
@@ -359,7 +355,7 @@ def process_sensor_data(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Sensor processing requested (real mode)", sensor=sensor, processing=processing)
             except Exception:
                 _logger.warning("Real processing path unavailable, falling back to mock", sensor=sensor)
@@ -449,7 +445,7 @@ def calibrate_sensor(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Sensor calibration requested (real mode)", sensor=sensor, calibration_type=calibration_type)
             except Exception:
                 _logger.warning("Real calibration path unavailable, falling back to mock", sensor=sensor)
@@ -536,8 +532,8 @@ def monitor_sensor_health(
         }
         default_profile = {"data_rate_hz": 20.0, "latency_ms": 15.0, "dropout_detected": False, "quality_score": 0.9}
 
-        sensors_out: List[Dict[str, Any]] = []
-        alerts: List[str] = []
+        sensors_out: list[dict[str, Any]] = []
+        alerts: list[str] = []
         for name in names:
             profile = health_profiles.get(name, default_profile)
             entry = {
@@ -555,7 +551,7 @@ def monitor_sensor_health(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Sensor health monitoring requested (real mode)")
             except Exception:
                 _logger.warning("Real health monitoring path unavailable, falling back to mock")
@@ -661,7 +657,7 @@ def record_sensor_stream(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Sensor stream recording requested (real mode)", recording_id=recording_id)
             except Exception:
                 _logger.warning("Real recording path unavailable, falling back to mock", recording_id=recording_id)
@@ -749,7 +745,7 @@ def detect_objects_in_view(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Object detection requested (real mode)", camera=camera, model=model)
             except Exception:
                 _logger.warning("Real detection path unavailable, falling back to mock", camera=camera)
@@ -842,7 +838,7 @@ def segment_camera_image(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Image segmentation requested (real mode)", camera=camera, mode=mode)
             except Exception:
                 _logger.warning("Real segmentation path unavailable, falling back to mock", camera=camera)
