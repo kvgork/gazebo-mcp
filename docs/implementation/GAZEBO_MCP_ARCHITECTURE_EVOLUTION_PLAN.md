@@ -259,8 +259,8 @@ Each phase lists Objective, Files, Key signatures, Dependencies, **Test migratio
 
 **Files.**
 - Rename: `mcp/` → `gz_mcp_server/` (package dir, `__init__.py`, `README.md`, `server/`, `server/adapters/`, `server/mcp_tool.py`, `server/server.py`).
-- Edit every import that reads `from mcp.server...` / `from mcp.server.adapters import (...)` inside the renamed package (notably `gz_mcp_server/server/server.py` lines ~34–37 and `gz_mcp_server/server/__init__.py`).
-- Edit the file formerly at `mcp/server/server.py` (now `gz_mcp_server/server/server.py`): keep its `sys.path.insert(0, str(PROJECT_ROOT / "src"))` block, but repoint the local self-imports to `gz_mcp_server.server.*`.
+- Edit every import that reads `from mcp.server...` / `from mcp.server.adapters import (...)` inside the renamed package (notably `src/gazebo_mcp/server/server.py` lines ~34–37 and `src/gazebo_mcp/server/__init__.py`).
+- Edit the file formerly at `mcp/server/server.py` (now `src/gazebo_mcp/server/server.py`): keep its `sys.path.insert(0, str(PROJECT_ROOT / "src"))` block, but repoint the local self-imports to `gazebo_mcp.server.*`.
 - Edit entry points: `pyproject.toml` `[project.scripts] gazebo-mcp-server = "gazebo_mcp.server:main"` (confirm it still routes; if it imported the old `mcp.server`, repoint), `pixi.toml` `[tasks] serve = "python -m gazebo_mcp.server"` and `server = "gazebo-mcp-server"`. Inspect `src/gazebo_mcp/server.py` and `src/gazebo_mcp/mcp_protocol/server/` for any `mcp.server` references and repoint them.
 - Add a pre-flight note file or README section recording the **backend decision** (see sub-task below).
 
@@ -272,7 +272,7 @@ Each phase lists Objective, Files, Key signatures, Dependencies, **Test migratio
 > Rationale: ROS 2 Jazzy's official Gazebo pairing is **gz Harmonic** (REP-2000), and RoboStack's `ros-jazzy-ros-gz` (`[feature.sim]`) is built against Harmonic. The current `worlds/empty_ros2.sdf` (Fortress `ignition-gazebo-*` plugin names) is therefore mismatched with the Jazzy default and will be re-authored with `gz-sim-*` / `libgz-sim-*` plugin names as `worlds/provisioned.sdf.jinja` in P0.
 > **VERIFIED 2026-06-28:** the system `gz` binary (`/usr/bin/gz`) is **Gazebo Sim 8.14.0 = Harmonic** — confirms the Harmonic target and gives a real backend to test against without installing `-e sim`'s gz. (Aside: the `~/workspaces/jetank/` workspace is a *separate* stack — ROS **Humble** + `ros-gz-sim` + `empty_fortress.sdf` = **Fortress** — so its pixi env is **not** reusable for gazebo-mcp/Jazzy; only its system gz (Harmonic) and its robot assets are.)
 
-**Test migration.** None functionally — the 500 collected / 410 unit tests must pass unchanged after the rename. Any test that does `from mcp.server...` (for the local package) is updated to `from gz_mcp_server.server...`. This is a mechanical sed-style edit and is the entire test work for P-1.
+**Test migration.** None functionally — the 500 collected / 410 unit tests must pass unchanged after the rename. Any test that does `from mcp.server...` (for the local package) is updated to `from gazebo_mcp.server...`. This is a mechanical sed-style edit and is the entire test work for P-1.
 
 **Rollback.** Single rename commit; revert restores the shadowing package. Low risk — no logic changes.
 
@@ -285,7 +285,7 @@ pixi run -e dev python -c "import mcp; print(mcp.__file__)"
 #   -> .../.pixi/envs/dev/.../site-packages/mcp/__init__.py   (NOT repo-local)
 pixi run -e dev python -c "from mcp.server.fastmcp import FastMCP; print('ok')"   # -> ok
 # old server still importable + runnable under the new package name:
-pixi run -e dev python -c "import gz_mcp_server.server.server"
+pixi run -e dev python -c "import gazebo_mcp.server.server"
 pixi run -e dev pytest -q            # 500 collected, all green (410 unit)
 ```
 
@@ -307,17 +307,17 @@ pixi run -e dev pytest -q            # 500 collected, all green (410 unit)
 
 **Objective.** Stand up an SDK low-level `Server` on the SDK's compliant stdio transport while keeping the existing 69 `gazebo_*` tools 1:1, proving protocol parity before any consolidation. **The old hand-rolled server stays runnable behind a second entry point** until the new path's acceptance is green.
 
-**As-built.** `gz_mcp_server/server/sdk_app.py` (`build_server()` → low-level `Server`, reuses adapter schemas + handlers, `validate_input=False` to preserve handlers' structured errors), `src/gazebo_mcp/sdk_server.py` (`main()` shim → `stdio_server()` + `server.run`), `gazebo-mcp-sdk` console script + `serve-sdk` pixi task (both **parallel** to the retained `gazebo-mcp-server`). Parity test `tests/unit/test_sdk_server_parity.py`: registry count, **exact schema parity vs the legacy server**, in-memory-client `initialize→tools/list→call_tool`, and a real stdio-subprocess smoke. Acceptance met: 69 tools, full suite 493 passed (410 unit), 0 regressions.
+**As-built.** `src/gazebo_mcp/server/sdk_app.py` (`build_server()` → low-level `Server`, reuses adapter schemas + handlers, `validate_input=False` to preserve handlers' structured errors), `src/gazebo_mcp/sdk_server.py` (`main()` shim → `stdio_server()` + `server.run`), `gazebo-mcp-sdk` console script + `serve-sdk` pixi task (both **parallel** to the retained `gazebo-mcp-server`). Parity test `tests/unit/test_sdk_server_parity.py`: registry count, **exact schema parity vs the legacy server**, in-memory-client `initialize→tools/list→call_tool`, and a real stdio-subprocess smoke. Acceptance met: 69 tools, full suite 493 passed (410 unit), 0 regressions.
 
 **Files.**
-- New: `gz_mcp_server/server/app.py` (`mcp = FastMCP("gazebo-mcp", lifespan=lifespan)`; `lifespan` opens/closes the async bridge connection and stores the `GazeboSession`), `gz_mcp_server/server/fastmcp_main.py` (thin `main()` calling `mcp.run(transport="stdio")`).
-- Edit: `pyproject.toml` — add a **second** console script `gazebo-mcp-fastmcp = "gz_mcp_server.server.fastmcp_main:main"`; keep `gazebo-mcp-server` pointing at the old path. `pixi.toml` — add `serve-fastmcp` task; keep `serve` on the old server.
+- New: `src/gazebo_mcp/server/app.py` (`mcp = FastMCP("gazebo-mcp", lifespan=lifespan)`; `lifespan` opens/closes the async bridge connection and stores the `GazeboSession`), `src/gazebo_mcp/server/fastmcp_main.py` (thin `main()` calling `mcp.run(transport="stdio")`).
+- Edit: `pyproject.toml` — add a **second** console script `gazebo-mcp-fastmcp = "gazebo_mcp.server.fastmcp_main:main"`; keep `gazebo-mcp-server` pointing at the old path. `pixi.toml` — add `serve-fastmcp` task; keep `serve` on the old server.
 - **No dependency change** — FastMCP is in the already-installed `mcp` 1.27.1.
 - Delete **only after parity green and in a later PR** (not this one): old `mcp_tool.py`, `*_adapter.py`, `handle_message`/`_format_*`/`run`/`call_tool`.
 
 **Key signatures.**
 ```python
-# gz_mcp_server/server/app.py
+# src/gazebo_mcp/server/app.py
 from contextlib import asynccontextmanager
 from mcp.server.fastmcp import FastMCP, Context
 
@@ -351,13 +351,13 @@ No `_run` executor wrapper, no `contextvars` shim — tools are coroutines that 
 **Acceptance.**
 ```bash
 pixi run -e dev pytest tests/unit/ -q                       # 410 still green
-pixi run -e dev python -c "from gz_mcp_server.server.app import mcp; import anyio; \
+pixi run -e dev python -c "from gazebo_mcp.server.app import mcp; import anyio; \
   print(len(anyio.run(mcp.list_tools)))"                    # == 69
 # stdio lifecycle parity via the SDK in-memory client (NOT a one-shot heredoc):
 pixi run -e dev python - <<'PY'
 import anyio
 from mcp.shared.memory import create_connected_server_and_client_session as connect
-from gz_mcp_server.server.app import mcp
+from gazebo_mcp.server.app import mcp
 async def main():
     async with connect(mcp._mcp_server) as client:
         await client.initialize()                           # initialize -> initialized
@@ -383,7 +383,7 @@ PY
 **Files.**
 - Bridge (all new methods `async def`): extend `src/gazebo_mcp/bridge/gazebo_interface.py` (`async step`, `async set_physics`, `async seed`); fix `src/gazebo_mcp/bridge/adapters/modern_adapter.py` (`get_entity_state`/`_ensure_pose_info_subscriber` → real `Pose_V` parse; add async step/physics/seed); new `src/gazebo_mcp/bridge/adapters/mock_adapter.py`; new `src/gazebo_mcp/bridge/world_provisioner.py`; edit `src/gazebo_mcp/bridge/factory.py` (MOCK branch), `src/gazebo_mcp/bridge/detection.py` (mock fallback instead of `RuntimeError`), `src/gazebo_mcp/bridge/config.py` (MOCK backend + `own_world`/`step_size`/`rtf`/`model_manifest`), `src/gazebo_mcp/bridge/gazebo_bridge_node.py` (construct `WorldProvisioner`; async step/physics/seed wrappers).
 - World/launch: new `worlds/provisioned.sdf.jinja` (plugin filenames per P-1 backend decision; replaces `worlds/empty_ros2.sdf` as the launch target); new `launch/provisioned_world.launch.py`.
-- Tools (both layers): new underlying `src/gazebo_mcp/tools/world.py` + `src/gazebo_mcp/tools/scene.py` (async functions); new MCP layer `gz_mcp_server/server/tools/world.py` + `.../scene.py` (`@mcp.tool` async wrappers). Deprecate `world_tools.load_world`/`save_world`.
+- Tools (both layers): new underlying `src/gazebo_mcp/tools/world.py` + `src/gazebo_mcp/tools/scene.py` (async functions); new MCP layer `src/gazebo_mcp/server/tools/world.py` + `.../scene.py` (`@mcp.tool` async wrappers). Deprecate `world_tools.load_world`/`save_world`.
 - Helper: refactor `src/gazebo_mcp/tools/_bridge_helper.py` → `get_bridge()` (mock-safe) + `backend_is_mock()`; bridge resolution now reads the session from `Context`, not a global.
 - Tests: new `tests/fixtures/p0_world.json`, `tests/integration/test_p0_acceptance.py`.
 
@@ -450,7 +450,7 @@ The chosen asset is fixed before P1 real acceptance is written.
 **Files.**
 - Bridge (all new methods `async def`): extend `gazebo_interface.py` (`async apply_wrench_topic`, `async clear_wrench`, `async command_joint`, `async command_joint_trajectory`); `modern_adapter.py` — **replace** the service-based `apply_wrench` with `EntityWrench` **topic** publish to `/world/<w>/wrench` (+ `/wrench/clear`); add joint publishers (`/model/<m>/joint/<j>/cmd_{pos|vel|force}`, `/model/<m>/joint_trajectory`). `classic_adapter.py` — new methods raise `NotImplementedError`. `mock_adapter.py` — record wrench/joint, integrate in `step`.
 - World/asset: `worlds/provisioned.sdf.jinja` injects per-model `JointController`/`JointPositionController`/`gz_ros2_control` blocks (from `model_manifest`); `launch/provisioned_world.launch.py` adds `gz_ros2_control` spawners + wrench/joint bridge lines; new `models/so101/` (or substitute) + manifest entry.
-- Tools (both layers): new `src/gazebo_mcp/tools/actuate.py` + MCP `gz_mcp_server/server/tools/actuate.py`.
+- Tools (both layers): new `src/gazebo_mcp/tools/actuate.py` + MCP `src/gazebo_mcp/server/tools/actuate.py`.
 
 **Key signatures.**
 ```python
@@ -501,7 +501,7 @@ pixi run -e full pytest -m gazebo tests/integration/test_p1_actuation.py
 **Objective.** Discovery + one-shot sensor reads (bridge caches latest sample), capped camera image, and the previously-orphaned `param_*` parameter tools. Deprecate redundant advanced-sensor tools.
 
 **Files.**
-- Tools (both layers): new `src/gazebo_mcp/tools/sensor.py` (`sensor_list`, `sensor_snapshot`, `sensor_camera_image` — async) + MCP `gz_mcp_server/server/tools/sensor.py`; new `src/gazebo_mcp/tools/param.py` (`param_list`, `param_get`, `param_set` — async over gz parameter services) + MCP `gz_mcp_server/server/tools/param.py`; merge `monitor_sensor_health` into `sensor_list`.
+- Tools (both layers): new `src/gazebo_mcp/tools/sensor.py` (`sensor_list`, `sensor_snapshot`, `sensor_camera_image` — async) + MCP `src/gazebo_mcp/server/tools/sensor.py`; new `src/gazebo_mcp/tools/param.py` (`param_list`, `param_get`, `param_set` — async over gz parameter services) + MCP `src/gazebo_mcp/server/tools/param.py`; merge `monitor_sensor_health` into `sensor_list`.
 - Bridge (async): sensor sub-module of `modern_adapter.py` for latest-sample cache + one-shot read (`gz topic -n 1` path); parameter-service calls (`/world/<w>/.../{list,get,set}_parameters`); mock returns deterministic fixture samples/params.
 - Deprecate: all `advanced_sensor_tools` except merged health.
 
@@ -560,8 +560,8 @@ pixi run -e full pytest -m gazebo tests/integration/test_p2_sensors.py
 **python-sdk #953 spike (sub-task).** The pin is `mcp` **1.27.1** (SDK-bundled FastMCP). Before depending on progress-over-Streamable-HTTP, run an **empirical spike** on 1.27.1: emit ≥3 `report_progress` calls over HTTP and assert every `notifications/progress` arrives in order. Decide push-vs-poll by the spike result, not by faith. There is **no separate `fastmcp` upgrade** to chase.
 
 **Files.**
-- New: `gz_mcp_server/server/session.py` (`GazeboSession`), `gz_mcp_server/server/resources/sensors.py` (`gz://sensor/{name}` template + subscribe/updated wiring).
-- Edit: `gz_mcp_server/server/app.py` (per-session lifecycle keyed by `Mcp-Session-Id`, stored in lifespan context), `gz_mcp_server/server/fastmcp_main.py` (`--http`/`--stdio` switch, **default `--stdio`**), `src/gazebo_mcp/tools/_bridge_helper.py` (`get_bridge()` reads session from `Context`), `pixi.toml` (`serve-http` task, additive).
+- New: `src/gazebo_mcp/server/session.py` (`GazeboSession`), `src/gazebo_mcp/server/resources/sensors.py` (`gz://sensor/{name}` template + subscribe/updated wiring).
+- Edit: `src/gazebo_mcp/server/app.py` (per-session lifecycle keyed by `Mcp-Session-Id`, stored in lifespan context), `src/gazebo_mcp/server/fastmcp_main.py` (`--http`/`--stdio` switch, **default `--stdio`**), `src/gazebo_mcp/tools/_bridge_helper.py` (`get_bridge()` reads session from `Context`), `pixi.toml` (`serve-http` task, additive).
 
 **Key signatures.**
 ```python
@@ -626,7 +626,7 @@ pixi run -e dev pytest tests/integration/test_p3_http.py -q
 **Objective.** Add the REP-2018 `simulation_interfaces` path as an alternate adapter behind the same async `GazeboInterface`, for cross-simulator portability.
 
 **Files.**
-- New: `src/gazebo_mcp/tools/sim.py` + MCP `gz_mcp_server/server/tools/sim.py` (`sim_spawn`/`sim_delete`/`sim_reset`/`sim_step`/`sim_get_features` — thin async over `scene_*`/`world_*` + `get_simulator_features`); optional `src/gazebo_mcp/bridge/adapters/sim_interfaces_adapter.py`.
+- New: `src/gazebo_mcp/tools/sim.py` + MCP `src/gazebo_mcp/server/tools/sim.py` (`sim_spawn`/`sim_delete`/`sim_reset`/`sim_step`/`sim_get_features` — thin async over `scene_*`/`world_*` + `get_simulator_features`); optional `src/gazebo_mcp/bridge/adapters/sim_interfaces_adapter.py`.
 - Optional: `pixi` feature `gz-transport` (sensor latency only, contained to the sensor sub-module).
 
 **Test migration.** New `tests/integration/test_p4_sim.py`. No retargeting of existing tests (purely additive surface). Budget: ~0.5 d.
@@ -699,7 +699,7 @@ pixi run -e dev pytest tests/unit/ -q
 2. **Hard deprecations (instruction-emitters / GUI-only / external-stack — the ~46).** No Transport home; removed at the consolidation PRs but, for the window, replaced by **stub tools** returning `OperationResult(success=False)` whose `error`/`suggestions`/`example_fix` explain the replacement (e.g. "RViz launch is out of scope; run `rviz2` externally" or "use `sensor_camera_image` instead of `segment_camera_image` + client-side inference"). Prevents existing agent prompts from hard-failing with unknown-tool errors.
 3. **Version bump.** Consolidation lands as a **minor** bump while aliases/stubs exist; removing them is the **major** bump. Document the 4.A mapping in `CHANGELOG`/README so callers migrate names mechanically.
 4. **Transport dual-window (P3).** stdio stays the **default** and CI transport after `streamable-http` becomes opt-in/default; announce a removal date for *stdio-as-default* only, never for stdio-in-CI.
-5. **Framework dual-window (Step 0).** The old hand-rolled server (`gz_mcp_server/server/server.py` + `mcp_tool.py` + adapters + `handle_message`) stays runnable via the `gazebo-mcp-server` entry point until the FastMCP path (`gazebo-mcp-fastmcp`) is green across P0–P2. Deletion of the old layer is a **separate later PR**, never bundled with the PR that introduces FastMCP.
+5. **Framework dual-window (Step 0).** The old hand-rolled server (`src/gazebo_mcp/server/server.py` + `mcp_tool.py` + adapters + `handle_message`) stays runnable via the `gazebo-mcp-server` entry point until the FastMCP path (`gazebo-mcp-fastmcp`) is green across P0–P2. Deletion of the old layer is a **separate later PR**, never bundled with the PR that introduces FastMCP.
 
 **Keep mock-mode + tests green throughout.** Every phase's mock acceptance runs under `GAZEBO_BACKEND=mock` in `-e dev`; every **real** acceptance runs `-m gazebo` under `-e full`/`-e sim`. The 500-collected / 410-unit suite is a gate at P-1, Step 0, P0, and each subsequent phase. The mock adapter (P0) replaces scattered inline per-tool mock data, so deprecating tools removes their inline mocks without losing CI coverage.
 
@@ -753,7 +753,7 @@ Estimates revised **up** to reflect the namespace rename, backend decision, SO-1
 - **Gate:** `import mcp` resolves to site-packages; `from mcp.server.fastmcp import FastMCP` succeeds; `pytest -q` stays at 500 collected / 410 unit green.
 
 **Recommended second PR — "Step 0: FastMCP scaffold on stdio (flag-gated, old server retained)."**
-- Add `gz_mcp_server/server/app.py` + `fastmcp_main.py` (SDK-bundled FastMCP, `lifespan` holds the async `GazeboSession`); port the 69 tools 1:1 as `async @mcp.tool` for parity; add the `gazebo-mcp-fastmcp` entry point **alongside** the retained `gazebo-mcp-server`.
+- Add `src/gazebo_mcp/server/app.py` + `fastmcp_main.py` (SDK-bundled FastMCP, `lifespan` holds the async `GazeboSession`); port the 69 tools 1:1 as `async @mcp.tool` for parity; add the `gazebo-mcp-fastmcp` entry point **alongside** the retained `gazebo-mcp-server`.
 - **Do NOT** delete `mcp_tool.py`/adapters/`handle_message` in this PR.
 - **Gate:** `pytest tests/unit/ -q` stays at 410 green; the in-memory-client `initialize → tools/list` parity test confirms 69 tools and schema shape.
 

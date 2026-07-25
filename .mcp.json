@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "gazebo": {
+      "type": "stdio",
+      "command": "${CLAUDE_PLUGIN_ROOT}/run_mcp.sh",
+      "args": [],
+      "env": {
+        "GAZEBO_BACKEND": "modern",
+        "GAZEBO_WORLD_NAME": "empty",
+        "GAZEBO_STRICT_BACKEND": "0"
+      }
+    }
+  }
+}

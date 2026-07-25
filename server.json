@@ -1,0 +1,42 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.kvgork/gazebo-mcp",
+  "title": "Gazebo MCP",
+  "description": "Control Gazebo over ROS2: spawn and drive models, read sensors, run Nav2 and SLAM.",
+  "version": "0.3.0",
+  "websiteUrl": "https://github.com/kvgork/gazebo-mcp",
+  "repository": {
+    "url": "https://github.com/kvgork/gazebo-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "gazebo-mcp",
+      "version": "0.3.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "GAZEBO_BACKEND",
+          "description": "Gazebo generation to talk to: 'modern' (Fortress/Garden/Harmonic, default), 'classic' (deprecated), 'sim_interfaces' (REP-2018), or 'mock' for a simulator-free in-process backend.",
+          "default": "modern",
+          "isRequired": false
+        },
+        {
+          "name": "GAZEBO_WORLD_NAME",
+          "description": "Name of the Gazebo world to operate on.",
+          "default": "empty",
+          "isRequired": false
+        },
+        {
+          "name": "GAZEBO_STRICT_BACKEND",
+          "description": "Set to 1 to hard-fail when no Gazebo is detected instead of silently falling back to the deterministic mock backend. Recommended whenever the answers are acted on, since the fallback returns simulated data through the same API shape.",
+          "default": "0",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}

@@ -6,12 +6,18 @@ Enable AI assistants like Claude to control Gazebo simulations, spawn and manage
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![ROS2 Humble](https://img.shields.io/badge/ROS2-Humble-blue.svg)](https://docs.ros.org/en/humble/)
+[![ROS2 Humble | Jazzy](https://img.shields.io/badge/ROS2-Humble%20%7C%20Jazzy-blue.svg)](https://docs.ros.org/en/jazzy/)
 [![Gazebo Harmonic](https://img.shields.io/badge/Gazebo-Harmonic-orange.svg)](https://gazebosim.org/)
+
+<!-- mcp-name: io.github.kvgork/gazebo-mcp -->
 
 ## Features
 
-The server exposes **27 MCP tools across 5 categories**. See [Available MCP Tools](#available-mcp-tools) for the full per-tool list.
+The server exposes **88 MCP tools**: 19 lean `world_*` / `scene_*` / `sensor_*` /
+`param_*` / `actuate_*` tools plus 69 curated `gazebo_*` tools covering
+multi-robot coordination, advanced sensors, Nav2, SLAM, and debugging — and the
+`gz://sensor/{name}` resources. See [Available MCP Tools](#available-mcp-tools)
+for the per-tool list.
 
 ### Model Management
 - Spawn models from URDF/SDF files or XML strings
@@ -48,6 +54,55 @@ The server exposes **27 MCP tools across 5 categories**. See [Available MCP Tool
 - Profile performance and identify bottlenecks
 
 > **Note:** Tools gracefully fall back to mock data when Gazebo is not running, so the server is usable for development and testing without a live simulator.
+
+## Connect it to Claude
+
+This server drives a real simulator, so it needs Gazebo and either `pixi` or a
+ROS2 install on the same machine — see [Prerequisites](#prerequisites) first. No
+plugin or package install can provide those for you.
+
+**As a Claude Code plugin** (the repository is its own marketplace):
+
+```
+/plugin marketplace add kvgork/gazebo-mcp
+/plugin install gazebo-mcp@gazebo-mcp
+```
+
+The plugin registers one stdio server, launched via `run_mcp.sh`, which prefers
+this repo's pixi environment and falls back to a sourced system ROS2.
+
+**Registering it by hand** (any MCP client), after cloning and `pixi install`:
+
+```bash
+claude mcp add gazebo -- /path/to/gazebo-mcp/run_mcp.sh
+```
+
+Or point your client's config at the console script directly:
+
+```json
+{
+  "mcpServers": {
+    "gazebo": {
+      "command": "gazebo-mcp-server",
+      "env": { "GAZEBO_BACKEND": "modern", "GAZEBO_WORLD_NAME": "empty" }
+    }
+  }
+}
+```
+
+`python -m gazebo_mcp` is equivalent if a console script on `PATH` is awkward for
+your client. Set `GAZEBO_BACKEND=mock` to explore the tools with no simulator at
+all.
+
+> **Know which data you are getting.** When no Gazebo is detected the server
+> falls back to the deterministic mock backend and keeps answering through the
+> same API shape, and a number of the legacy `gazebo_*` tools still return
+> simulated results even against a live simulator. Set
+> `GAZEBO_STRICT_BACKEND=1` to make a missing simulator a hard failure instead
+> of a plausible answer — recommended whenever you act on what the tools report.
+
+Release process and MCP-registry status: [`RELEASING.md`](RELEASING.md). Version
+history: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Quick Start
 
@@ -151,7 +206,7 @@ source /opt/ros/humble/setup.bash
 source install/setup.bash  # If using colcon build
 
 # Run the MCP server:
-python -m gazebo_mcp.server
+python -m gazebo_mcp
 ```
 
 #### 4. Configuration (Optional)
@@ -224,7 +279,7 @@ If installed via **manual setup (Option B)**:
   "mcpServers": {
     "gazebo": {
       "command": "python",
-      "args": ["-m", "gazebo_mcp.server"],
+      "args": ["-m", "gazebo_mcp"],
       "cwd": "/path/to/gazebo_mcp_package",
       "env": {
         "PYTHONPATH": "/path/to/gazebo_mcp_package/src",
@@ -238,7 +293,7 @@ If installed via **manual setup (Option B)**:
 }
 ```
 
-See `mcp/README.md` for detailed MCP server documentation.
+See [`src/gazebo_mcp/server/README.md`](src/gazebo_mcp/server/README.md) for detailed MCP server documentation.
 
 ### Usage Example
 
@@ -288,28 +343,28 @@ status = await use_mcp_tool("gazebo_get_simulation_status", {})
 
 ## Practical Examples
 
-The `examples/` directory contains **5 complete working examples** demonstrating real-world usage:
+The `examples/` directory contains working examples of real-world usage:
 
-1. **[01_basic_connection.py](examples/01_basic_connection.py)** - MCP server basics, tool discovery, token efficiency
-2. **[02_spawn_and_control.py](examples/02_spawn_and_control.py)** - Model spawning, state queries, lifecycle management
-3. **[03_sensor_streaming.py](examples/03_sensor_streaming.py)** - Sensor discovery, data access, streaming
-4. **[04_simulation_control.py](examples/04_simulation_control.py)** - Pause/resume, reset, time queries, world properties
-5. **[05_complete_workflow.py](examples/05_complete_workflow.py)** - Full robot testing workflow (8 phases)
+1. **[08_phase5b_features.py](examples/08_phase5b_features.py)** - Phase-5b feature tour
+2. **[09_multi_robot_fleet.py](examples/09_multi_robot_fleet.py)** - Multi-robot fleet coordination
+3. **[10_collision_avoidance.py](examples/10_collision_avoidance.py)** - Collision avoidance workflow
 
-**All examples work without ROS2/Gazebo** using mock data. See **[examples/README.md](examples/README.md)** for detailed documentation.
+**All examples work without ROS2/Gazebo** using the mock backend.
 
 ```bash
 # Run any example (no Gazebo required)
 cd examples/
-python 01_basic_connection.py
-python 05_complete_workflow.py
+python 09_multi_robot_fleet.py
 ```
 
 ## Available MCP Tools
 
-**Total Tools**: 69 tools across 10 categories
+The 69 curated `gazebo_*` tools below, across 10 categories. The unified server
+mounts these alongside the 19 lean `world_*` / `scene_*` / `sensor_*` / `param_*`
+/ `actuate_*` tools for a total of 88.
 
-See `mcp/README.md` for detailed tool documentation and examples.
+See [`src/gazebo_mcp/server/README.md`](src/gazebo_mcp/server/README.md) for the
+server-side tool registry and mounting details.
 
 ### Model Management (6 tools)
 
@@ -439,90 +494,57 @@ See `mcp/README.md` for detailed tool documentation and examples.
 ## Project Structure
 
 ```
-ros2_gazebo_mcp/
+gazebo-mcp/
 ├── src/gazebo_mcp/
-│   ├── __init__.py
-│   ├── bridge/
-│   │   ├── __init__.py
-│   │   ├── connection_manager.py    # ROS2 lifecycle management
-│   │   └── gazebo_bridge_node.py    # Gazebo service interface
-│   ├── tools/
-│   │   ├── __init__.py
-│   │   ├── model_management.py      # Model spawn/delete/list/state
-│   │   ├── sensor_tools.py          # Sensor data queries
-│   │   ├── world_tools.py           # World loading/properties
-│   │   └── simulation_tools.py      # Simulation control
-│   └── utils/
-│       ├── __init__.py
-│       ├── validators.py            # Input validation
-│       ├── converters.py            # ROS2 ↔ Python conversions
-│       ├── geometry.py              # Quaternion math, transforms
-│       ├── exceptions.py            # Custom exceptions
-│       ├── logger.py                # Structured logging
-│       ├── metrics.py               # Performance metrics collection
-│       └── profiler.py              # Tool profiling decorator
-├── mcp/
-│   ├── server/
-│   │   ├── server.py                # Main MCP server (stdio protocol)
-│   │   └── adapters/
-│   │       ├── __init__.py
-│   │       ├── model_management_adapter.py
-│   │       ├── sensor_tools_adapter.py
-│   │       ├── world_tools_adapter.py
-│   │       ├── simulation_tools_adapter.py
-│   │       ├── ros2_tools_adapter.py
-│   │       └── developer_tools_adapter.py
-│   └── README.md                    # MCP server documentation
-├── tests/
-│   ├── conftest.py                  # Pytest configuration
-│   ├── test_integration.py          # Integration tests (80+ tests)
-│   ├── test_utils.py                # Unit tests
-│   └── README.md                    # Test documentation
-├── examples/
-│   ├── 01_basic_connection.py       # Basic MCP usage
-│   ├── 02_spawn_and_control.py      # Model management
-│   ├── 03_sensor_streaming.py       # Sensor data access
-│   ├── 04_simulation_control.py     # Simulation control
-│   ├── 05_complete_workflow.py      # Full robot testing workflow
-│   └── README.md                    # Examples documentation
-├── docs/
-│   ├── IMPLEMENTATION_PLAN.md       # Original implementation plan
-│   ├── PHASE3_PROGRESS.md           # Phase 3 progress tracking
-│   ├── PHASE4_PLAN.md               # Phase 4 enhancements plan
-│   ├── DEPLOYMENT.md                # Production deployment guide
-│   ├── METRICS.md                   # Performance monitoring guide
-│   └── ARCHITECTURE.md              # System architecture
-├── deployment/
-│   ├── gazebo-mcp.service           # systemd service file
-│   └── install.sh                   # Production installation script
-├── scripts/
-│   └── show_metrics.py              # Metrics display and export
-├── .github/workflows/
-│   ├── test.yml                     # CI/CD pipeline
-│   └── pre-commit.yml               # Pre-commit checks
-├── Dockerfile                       # Multi-stage Docker build
-├── docker-compose.yml               # Docker Compose configuration
-├── .dockerignore                    # Docker ignore patterns
-├── pyproject.toml                   # Python package configuration
-├── package.xml                      # ROS2 package manifest
-├── requirements.txt                 # Python dependencies
-├── requirements-dev.txt             # Development dependencies
-├── pytest.ini                       # Pytest configuration
-└── README.md                        # This file
+│   ├── __init__.py                   # package metadata (__version__)
+│   ├── __main__.py                   # `python -m gazebo_mcp`
+│   ├── fastmcp_server.py             # CLI entry point (stdio default, --http opt-in)
+│   ├── server/                       # the unified FastMCP app
+│   │   ├── app.py                    # build_app(): lean + legacy tools + resources
+│   │   ├── registry.py               # curated legacy-tool registry
+│   │   ├── legacy_mount.py           # mounts legacy tools as native FastMCP tools
+│   │   ├── session.py                # GazeboSession / per-session lifecycle
+│   │   ├── mcp_tool.py               # MCPTool descriptor
+│   │   ├── adapters/                 # per-domain legacy tool adapters
+│   │   └── resources/sensors.py      # gz://sensor/{name} resources
+│   ├── bridge/                       # ROS2/Gazebo transport
+│   │   ├── connection_manager.py     # rclpy lifecycle
+│   │   ├── gazebo_bridge_node.py     # actuation bounds chokepoint
+│   │   ├── detection.py              # backend detection + strict gate
+│   │   └── adapters/                 # modern / classic / mock / sim_interfaces
+│   ├── tools/                        # tool implementations (OperationResult)
+│   ├── utils/                        # validators, converters, geometry, logging, metrics
+│   └── data/jetank_manifest.json     # shipped package data
+├── tests/{unit,integration}/         # 695 tests; gazebo-marked ones need --with-gazebo
+├── examples/                         # runnable examples (mock backend)
+├── docs/{api,guides,implementation,tutorials,diagrams}/
+├── worlds/ models/ launch/ config/   # simulation assets
+├── deployment/                       # systemd unit + install.sh
+├── scripts/                          # maintenance utilities
+├── .claude-plugin/                   # Claude Code plugin + marketplace manifests
+├── .mcp.json                         # MCP server declaration
+├── server.json                       # MCP registry manifest (prepared, unpublished)
+├── run_mcp.sh                        # portable stdio launcher
+├── pixi.toml / pixi.lock             # reproducible ROS2 + Python environment
+├── pyproject.toml                    # packaging, ruff, mypy, pytest config
+├── package.xml                       # ROS2 package manifest
+├── CHANGELOG.md / RELEASING.md
+└── README.md
 ```
 
 ## Documentation
 
-- **[API Reference](docs/api/_build/html/index.html)** - Complete API documentation (Sphinx)
-- **[MCP Server Guide](mcp/README.md)** - Complete MCP server documentation
-- **[Usage Examples](examples/README.md)** - 5 practical examples with detailed documentation
-- **[Deployment Guide](docs/DEPLOYMENT.md)** - Production deployment, Docker, systemd, monitoring
-- **[Performance Metrics](docs/METRICS.md)** - Monitoring, profiling, and metrics collection
+- **[API Reference](docs/api/API_REFERENCE.md)** - Per-tool API documentation
+- **[Sensor Data Formats](docs/api/SENSOR_DATA_FORMATS.md)** - Payload shapes per sensor type
+- **[MCP Server Guide](src/gazebo_mcp/server/README.md)** - Server internals and tool registry
+- **[Installation](docs/guides/INSTALLATION.md)** · **[Quick Start](docs/guides/QUICK_START.md)** · **[MCP Integration](docs/guides/MCP_INTEGRATION.md)**
+- **[TurtleBot3 Guide](docs/guides/TURTLEBOT3_GUIDE.md)** - Worked example with a real robot model
+- **[Actuation Hardening](docs/guides/p5-hardening.md)** - Safety bounds and the strict-bounds gate
 - **[Test Documentation](tests/README.md)** - Test suite and running tests
-- **[Architecture](docs/ARCHITECTURE.md)** - System design and components
-- **[Implementation Plan](docs/IMPLEMENTATION_PLAN.md)** - Original implementation plan
-- **[Phase 3 Progress](docs/PHASE3_PROGRESS.md)** - Phase 3 completion summary
-- **[Phase 4 Plan](docs/PHASE4_PLAN.md)** - Phase 4 enhancements and production features
+- **[Changelog](CHANGELOG.md)** · **[Releasing](RELEASING.md)** - Version history and release process
+- **[Remaining Work](docs/implementation/REMAINING_WORK.md)** - Known gaps and backlog
+
+Sphinx sources for the API docs live in `docs/api/*.rst` (`make -C docs/api html`).
 
 ## Key Features & Architecture
 
@@ -554,60 +576,26 @@ Tools automatically fall back to mock data when Gazebo is not available:
 
 ### Comprehensive Testing
 
-- **80+ tests** covering all components
-- **60+ unit tests** for validators, converters, geometry
-- **20+ integration tests** for ROS2 and Gazebo integration
-- **95%+ code coverage** for core utilities
-- See `tests/README.md` for running tests
+- **695 tests collected**, split across `tests/unit/` and `tests/integration/`
+- 670 run against the deterministic mock backend and gate every push in CI
+- 25 require a live simulator and are skipped unless you pass `--with-gazebo`
+- See [`tests/README.md`](tests/README.md) for running them
 
 ## Deployment
 
-### Docker Deployment (Recommended for Production)
+### Containers
 
-**Quick Start:**
+Not shipped as of v0.3.0. This section previously documented a `Dockerfile`,
+`docker-compose.yml`, and `--profile monitoring` workflow that are not in the
+repository; the instructions could not work. Tracked in
+[`docs/implementation/REMAINING_WORK.md`](docs/implementation/REMAINING_WORK.md).
 
-```bash
-# Start all services (Gazebo + MCP Server):
-docker-compose up
+For a reproducible environment without containers, use the pixi workspace
+([Option A](#option-a--pixi-recommended)) — it pins ROS2 and every Python
+dependency via `pixi.lock`.
 
-# Run in background:
-docker-compose up -d
-
-# View logs:
-docker-compose logs -f mcp_server
-
-# Stop services:
-docker-compose down
-```
-
-**Development Mode:**
-
-```bash
-# Start with development container:
-docker-compose --profile development up dev
-
-# Run examples:
-docker-compose exec mcp_server python3 examples/01_basic_connection.py
-
-# View metrics:
-docker-compose exec mcp_server python3 scripts/show_metrics.py
-```
-
-**Monitoring Mode:**
-
-```bash
-# Start with metrics exporter:
-docker-compose --profile monitoring up
-
-# Metrics exported to: ./metrics/metrics.prom (Prometheus format)
-```
-
-See **[Deployment Guide](docs/DEPLOYMENT.md)** for comprehensive deployment documentation including:
-- Production deployment with systemd
-- Security best practices
-- High availability setup
-- Monitoring and observability
-- Backup and recovery
+Deployment assets that do exist live in [`deployment/`](deployment/): a systemd
+unit and `install.sh`.
 
 ### Production Deployment (systemd)
 
@@ -634,7 +622,7 @@ sudo journalctl -u gazebo-mcp -f
 sudo systemctl stop gazebo-mcp
 ```
 
-See **[Deployment Guide](docs/DEPLOYMENT.md)** for complete installation and configuration instructions.
+See [Installation](docs/guides/INSTALLATION.md) for complete installation and configuration instructions.
 
 ## Development
 
@@ -712,7 +700,7 @@ pip install -r requirements.txt
 source /opt/ros/humble/setup.bash
 
 # Run server with logging
-python -m gazebo_mcp.server 2>&1 | tee server.log
+python -m gazebo_mcp 2>&1 | tee server.log
 ```
 
 ### "No module named rclpy" Error
@@ -735,7 +723,7 @@ To connect to real Gazebo:
 ros2 launch gazebo_ros gazebo.launch.py
 
 # Terminal 2 - Run MCP server:
-python -m gazebo_mcp.server
+python -m gazebo_mcp
 ```
 
 ## Performance
@@ -774,7 +762,7 @@ python3 scripts/show_metrics.py --export metrics.prom --format prometheus
 python3 scripts/show_metrics.py --export metrics.json --format json
 ```
 
-See **[Performance Metrics Guide](docs/METRICS.md)** for complete documentation on:
+The metrics helpers in `gazebo_mcp.utils.metrics` and `scripts/show_metrics.py` cover:
 - Automatic metrics collection
 - Token efficiency tracking
 - Prometheus integration

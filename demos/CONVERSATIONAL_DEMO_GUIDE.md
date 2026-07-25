@@ -18,7 +18,7 @@ Or manually:
 ```bash
 cd <path_to_gazebo_mcp_package>
 source /opt/ros/humble/setup.bash
-/usr/bin/python3 -m gazebo_mcp.server
+/usr/bin/python3 -m gazebo_mcp
 ```
 
 **IMPORTANT:** Must use `/usr/bin/python3` (system Python 3.10), NOT `python` (anaconda Python 3.11)!

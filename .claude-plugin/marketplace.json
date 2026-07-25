@@ -1,0 +1,19 @@
+{
+  "name": "gazebo-mcp",
+  "description": "Gazebo + ROS2 simulation control for Claude, published from the gazebo-mcp repository.",
+  "owner": {
+    "name": "Koen van Gorkom",
+    "email": "gorkom.projects@gmail.com"
+  },
+  "plugins": [
+    {
+      "name": "gazebo-mcp",
+      "source": {
+        "source": "github",
+        "repo": "kvgork/gazebo-mcp"
+      },
+      "description": "Control Gazebo simulations from Claude: spawn and drive models, query world and physics state, read sensors, and run Nav2/SLAM workflows over ROS2. Requires a local Gazebo + ROS2 install (pixi provides one).",
+      "version": "0.3.0"
+    }
+  ]
+}
