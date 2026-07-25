@@ -1,0 +1,86 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build a release for (e.g. v0.3.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build distributions and draft the GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Build sdist + wheel
+        run: |
+          python -m pip install --upgrade pip build twine
+          rm -rf build dist
+          python -m build
+          twine check dist/*
+
+      # Refuse to publish a release whose tag disagrees with the packaged
+      # version, or whose wheel is missing the server package.
+      - name: Verify tag matches the built version
+        run: |
+          python - <<'PY'
+          import glob, os, pathlib, sys, tomllib, zipfile
+
+          ref = os.environ.get("TAG") or os.environ["GITHUB_REF"].removeprefix("refs/tags/")
+          version = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"]
+          if ref.lstrip("v") != version:
+              sys.exit(f"tag {ref!r} does not match pyproject version {version!r}")
+
+          wheel = glob.glob("dist/*.whl")[0]
+          if "gazebo_mcp/server/app.py" not in zipfile.ZipFile(wheel).namelist():
+              sys.exit(f"{wheel} does not ship gazebo_mcp/server/app.py")
+          print(f"OK: {ref} == {version} and the wheel ships the server package")
+          PY
+        env:
+          TAG: ${{ inputs.tag }}
+
+      - name: Extract the CHANGELOG section for this version
+        run: |
+          python - <<'PY'
+          import os, pathlib, re
+
+          ref = os.environ.get("TAG") or os.environ["GITHUB_REF"].removeprefix("refs/tags/")
+          version = re.escape(ref.lstrip("v"))
+          text = pathlib.Path("CHANGELOG.md").read_text()
+          match = re.search(
+              rf"^## \[{version}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.S | re.M
+          )
+          body = match.group(1).strip() if match else f"See CHANGELOG.md for {ref}."
+          pathlib.Path("release-notes.md").write_text(body + "\n")
+          print(body[:400])
+          PY
+        env:
+          TAG: ${{ inputs.tag }}
+
+      - name: Draft the release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: gazebo-mcp ${{ inputs.tag || github.ref_name }}
+          body_path: release-notes.md
+          # Drafted, not published: a human reviews the notes and the attached
+          # artifacts before this becomes visible.
+          draft: true
+          files: |
+            dist/*.whl
+            dist/*.tar.gz
