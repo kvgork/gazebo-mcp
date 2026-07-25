@@ -78,9 +78,10 @@ fi
 echo -e "${GREEN}✓ Claude CLI found${NC}"
 
 # Check if we're in the right directory
-if [ ! -f "$PROJECT_ROOT/src/gazebo_mcp/server.py" ]; then
+if [ ! -f "$PROJECT_ROOT/src/gazebo_mcp/fastmcp_server.py" ] \
+    || [ ! -f "$PROJECT_ROOT/src/gazebo_mcp/server/app.py" ]; then
     echo -e "${RED}✗ Gazebo MCP source files not found${NC}"
-    echo "Please run this script from the ros2_gazebo_mcp directory"
+    echo "Please run this script from the gazebo-mcp repository root"
     exit 1
 fi
 echo -e "${GREEN}✓ Project structure verified${NC}"

@@ -17,8 +17,9 @@ by synthesizing a closure whose ``__signature__`` mirrors each curated JSON
 schema — so the inferred ``arg_model`` matches the curated surface and calls
 succeed. ``register_legacy_tools(mcp)`` runs after the lean tools below.
 
-The low-level ``gazebo_mcp.server.sdk_app`` entry point (``gazebo-mcp-sdk``)
-is RETAINED as a revert path, but the FastMCP app is now the unified one.
+This app is the SOLE server. The hand-rolled ``GazeboMCPServer`` and the
+low-level ``sdk_app`` (``gazebo-mcp-sdk``) were deleted in C3 — there is no
+revert path to them.
 
 The ``GAZEBO_LEGACY_TOOLS`` env var (default ``"1"``) gates the deprecated 8
 advanced-sensor tools: ``"1"`` mounts all 69 (back-compat); ``"0"`` mounts the

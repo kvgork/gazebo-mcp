@@ -152,6 +152,17 @@ scope. Recorded here so they are not rediscovered as surprises.
   schema-valid but unpublished, because it declares a `pypi` package that does not
   exist. The name `gazebo-mcp` is unregistered on PyPI and should be claimed before
   anything advertises it. See `RELEASING.md` §3.
+- **OWN-mode world template is not packaged** (found by the v0.3.0 grill review;
+  pre-existing, not a regression). `bridge/world_provisioner.py:161` opens a
+  template under `worlds/`, which ships in neither the wheel nor the sdist, so
+  OWN-mode raises `FileNotFoundError` from an installed copy. Reachable only via
+  the opt-in, undocumented `GAZEBO_OWN_WORLD`, which defaults to off, and no test
+  covers it. Fix by shipping the template as package data (like
+  `data/jetank_manifest.json`) or by failing with a clear message; either way add a
+  test.
+- **`src/gazebo_mcp/server/README.md` (469 lines) is not in the wheel or sdist**
+  while the root README links to it. Harmless on GitHub, a dead link for anyone
+  reading from an installed copy.
 - **`ruff format` / black.** The codebase is not auto-formatted and the CI format
   check was dropped rather than made blocking (it had been `continue-on-error`
   since it was added, so no signal was lost). Adopting a formatter is a separate,

@@ -52,11 +52,27 @@ source ~/.bashrc
 
 ## 🚀 Using the MCP Server with Claude Code
 
-### Step 1: Verify MCP Server is Detected
+### Step 1: Register the MCP Server
 
-Since we're in the project directory where `.mcp.json` exists, Claude Code should automatically detect the Gazebo MCP server.
+The `.mcp.json` in the repository root is the **plugin** manifest: its command is
+`${CLAUDE_PLUGIN_ROOT}/run_mcp.sh`, and that variable is only set when Claude Code
+loads this repo as a plugin. Do **not** rely on project-scope auto-detection of
+that file — outside the plugin path the variable is undefined.
 
-You can check with:
+Register it explicitly instead, with an absolute path:
+
+```bash
+claude mcp add gazebo -- /absolute/path/to/gazebo-mcp/run_mcp.sh
+```
+
+Or install it as a plugin, in which case no manual registration is needed:
+
+```
+/plugin marketplace add kvgork/gazebo-mcp
+/plugin install gazebo-mcp@gazebo-mcp
+```
+
+Either way, confirm it is registered:
 
 ```bash
 # List all MCP servers

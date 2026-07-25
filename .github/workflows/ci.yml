@@ -175,10 +175,23 @@ jobs:
       - name: Check manifests parse and versions agree
         run: |
           python - <<'PY'
-          import json, pathlib, sys, tomllib
+          import json, pathlib, re, sys, tomllib
 
           version = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"]
           errors = []
+
+          # pixi.toml and package.xml carry the same version and are easy to forget
+          # on a bump, so they are gated here too (RELEASING.md documents all six).
+          pixi_version = tomllib.loads(pathlib.Path("pixi.toml").read_text())["workspace"]["version"]
+          if pixi_version != version:
+              errors.append(f"pixi.toml version {pixi_version} != {version}")
+
+          pkg_xml = pathlib.Path("package.xml").read_text()
+          match = re.search(r"<version>([^<]+)</version>", pkg_xml)
+          if not match:
+              errors.append("package.xml has no <version> element")
+          elif match.group(1).strip() != version:
+              errors.append(f"package.xml version {match.group(1).strip()} != {version}")
 
           plugin = json.loads(pathlib.Path(".claude-plugin/plugin.json").read_text())
           market = json.loads(pathlib.Path(".claude-plugin/marketplace.json").read_text())
