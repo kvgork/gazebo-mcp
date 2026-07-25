@@ -118,6 +118,45 @@
 - **Test flakiness — RESOLVED 2026-07-04 (A2):** `test_p3_progress_spike` (and the HTTP suite) no longer flake. `_UvicornServer` bound a pre-picked `_free_port()` (TOCTOU: pick → close → rebind), which collided under full-suite concurrency. Now binds `port=0` (OS assigns at bind) and reads the real port back after startup.
 - `/go` not yet run — 21 commits on `feature/p0-bridge-mock` unpushed; open the PR.
 
+## D. Deferred by the v0.3.0 release prep (2026-07-25)
+
+These were found while making the package releasable and deliberately left out of
+scope. Recorded here so they are not rediscovered as surprises.
+
+- **Mock-result honesty audit (highest value).** ~18 sites across
+  `tools/{slam,sensor,world,developer,multi_robot,simulation}_tools.py` log
+  "Real-mode X not yet implemented - using mock result" and then return a
+  success-shaped payload with a `"note"` field, **even when a real Gazebo is
+  attached**. The warning goes to a log the MCP client never sees. v0.3.0 documents
+  the behaviour and points at `GAZEBO_STRICT_BACKEND=1`, but the honest fix is for
+  each unimplemented path to return an MCP error rather than a plausible answer.
+  This matters more now that the server is publicly installable.
+- **Container support.** The README documented a `Dockerfile`,
+  `docker-compose.yml`, and a `--profile monitoring` workflow that do not exist.
+  The fiction was removed rather than the files added; add real ones or leave the
+  pixi environment as the reproducible-environment answer.
+- **`package.xml` dependency rot.** It declares `gazebo_ros`, `gazebo_ros_pkgs`,
+  `gazebo_msgs`, and `turtlebot3_gazebo` — Classic-Gazebo/Humble-era packages with
+  no Jazzy release — and lists both `ament_cmake` and `ament_python` as buildtools.
+  Only the version and maintainer fields were corrected. Decide whether this
+  package is really distributed via ROS/colcon, and prune accordingly.
+- **Humble/Jazzy documentation split.** 20+ tracked files still instruct
+  `ros-humble-*` while the pixi environment pins Jazzy. The repo genuinely
+  supports both, so this is a consistency sweep, not a bug — but the guides should
+  pick a primary and say so.
+- **mypy is advisory in CI.** ROS2 stubs are unavailable on the plain-pip lint
+  runner, so `mypy src/gazebo_mcp` cannot be a gate yet. Either run it inside the
+  pixi environment (where the ROS packages exist) or add stub packages, then
+  promote it to blocking.
+- **PyPI publication + MCP registry submission.** `server.json` is written and
+  schema-valid but unpublished, because it declares a `pypi` package that does not
+  exist. The name `gazebo-mcp` is unregistered on PyPI and should be claimed before
+  anything advertises it. See `RELEASING.md` §3.
+- **`ruff format` / black.** The codebase is not auto-formatted and the CI format
+  check was dropped rather than made blocking (it had been `continue-on-error`
+  since it was added, so no signal was lost). Adopting a formatter is a separate,
+  large, mechanical diff.
+
 ---
 
 ## Suggested order
