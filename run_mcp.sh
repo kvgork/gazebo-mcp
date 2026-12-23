@@ -10,6 +10,9 @@
 # Resolution order: the repo's own pixi environment (the documented setup, which
 # brings its own RoboStack ROS2) -> a system ROS2 install plus whatever Python
 # already has gazebo_mcp installed.
+#
+# The pixi branch uses the `sim` environment, which brings the `gz` simulator CLI.
+# Set GAZEBO_MCP_PIXI_ENV=default for a lighter, mock-only server.
 set -euo pipefail
 
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,7 +23,7 @@ export GAZEBO_WORLD_NAME="${GAZEBO_WORLD_NAME:-empty}"
 
 # 1. Preferred: self-contained pixi workspace, no system ROS2 needed.
 if command -v pixi >/dev/null 2>&1 && [ -f "$HERE/pixi.toml" ]; then
-    exec pixi run --manifest-path "$HERE/pixi.toml" python -m gazebo_mcp "$@"
+    exec pixi run --manifest-path "$HERE/pixi.toml" -e "${GAZEBO_MCP_PIXI_ENV:-sim}" python -m gazebo_mcp "$@"
 fi
 
 # 2. Fall back to a sourced system ROS2. Their setup scripts reference unset

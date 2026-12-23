@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.kvgork/gazebo-mcp",
   "title": "Gazebo MCP",
-  "description": "Control Gazebo over ROS2: spawn and drive models, read sensors, run Nav2 and SLAM.",
-  "version": "0.3.0",
+  "description": "Control Gazebo over ROS2: run worlds, step physics, drive models, read cameras and contacts.",
+  "version": "0.4.0",
   "websiteUrl": "https://github.com/kvgork/gazebo-mcp",
   "repository": {
     "url": "https://github.com/kvgork/gazebo-mcp",
@@ -13,7 +13,7 @@
     {
       "registryType": "pypi",
       "identifier": "gazebo-mcp",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "transport": {
         "type": "stdio"
       },
@@ -27,13 +27,31 @@
         {
           "name": "GAZEBO_WORLD_NAME",
           "description": "Name of the Gazebo world to operate on.",
-          "default": "empty",
+          "default": "default",
           "isRequired": false
         },
         {
           "name": "GAZEBO_STRICT_BACKEND",
-          "description": "Set to 1 to hard-fail when no Gazebo is detected instead of silently falling back to the deterministic mock backend. Recommended whenever the answers are acted on, since the fallback returns simulated data through the same API shape.",
+          "description": "No effect since 0.4.0, kept for compatibility.",
           "default": "0",
+          "isRequired": false
+        },
+        {
+          "name": "GAZEBO_LEGACY_TOOLS",
+          "description": "Set to 1 to also register the legacy gazebo_* tools.",
+          "default": "0",
+          "isRequired": false
+        },
+        {
+          "name": "GAZEBO_MCP_ALLOW_LIFECYCLE",
+          "description": "Set to 1 to register the world lifecycle tools over HTTP (always on over stdio).",
+          "default": "0",
+          "isRequired": false
+        },
+        {
+          "name": "GAZEBO_MCP_PIXI_ENV",
+          "description": "Pixi environment used by run_mcp.sh; 'sim' brings the gz CLI, 'default' is mock-only.",
+          "default": "sim",
           "isRequired": false
         }
       ]

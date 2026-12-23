@@ -4,6 +4,7 @@ Pytest configuration and fixtures for Gazebo MCP tests.
 Provides common fixtures for testing with/without Gazebo and ROS2.
 """
 
+import importlib
 import importlib.util
 
 import pytest
@@ -77,3 +78,50 @@ def gazebo_available():
 def ros2_available():
     """Check if ROS2 is available (without importing rclpy at module level)."""
     return importlib.util.find_spec("rclpy") is not None
+
+
+_REAL_BRIDGE_TEST = "test_get_bridge_connection_failure"
+
+
+def _optional_module(name):
+    """Import ``name`` if it exists, else None."""
+    if importlib.util.find_spec(name) is None:
+        return None
+    return importlib.import_module(name)
+
+
+@pytest.fixture(autouse=True)
+def _force_mock_backend(request, monkeypatch):
+    """Keep every non-gazebo test on the mock backend, away from any real gz."""
+    if request.node.get_closest_marker("gazebo") or request.node.name == _REAL_BRIDGE_TEST:
+        yield
+        return
+
+    from gazebo_mcp.tools import _bridge_helper
+
+    monkeypatch.setenv("GAZEBO_BACKEND", "mock")
+    for name in ("GAZEBO_LEGACY_TOOLS", "GAZEBO_SIM_TOOLS", "GAZEBO_MCP_ALLOW_LIFECYCLE"):
+        monkeypatch.delenv(name, raising=False)
+
+    saved_bridge = _bridge_helper._bridge_node
+    saved_manager = _bridge_helper._connection_manager
+    _bridge_helper._bridge_node = None
+    _bridge_helper._connection_manager = None
+
+    gz_cli = _optional_module("gazebo_mcp.bridge.gz_cli")
+    if gz_cli is not None:
+        monkeypatch.setattr(gz_cli, "gz_bin", lambda: None)
+
+    try:
+        yield
+    finally:
+        created = _bridge_helper._bridge_node
+        try:
+            if created is not None:
+                created.destroy()
+            gz_process = _optional_module("gazebo_mcp.bridge.gz_process")
+            if gz_process is not None:
+                gz_process.reset_process_manager()
+        finally:
+            _bridge_helper._bridge_node = saved_bridge
+            _bridge_helper._connection_manager = saved_manager

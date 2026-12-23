@@ -4,9 +4,7 @@ Gazebo adapter factory.
 Creates appropriate Gazebo adapter based on configuration.
 """
 
-from .adapters.classic_adapter import ClassicGazeboAdapter
 from .adapters.mock_adapter import MockGazeboAdapter
-from .adapters.modern_adapter import ModernGazeboAdapter
 from .config import GazeboBackend, GazeboConfig
 from .detection import GazeboDetector
 from .gazebo_interface import GazeboInterface
@@ -63,11 +61,16 @@ class GazeboAdapterFactory:
 
         # Create adapter
         if backend == GazeboBackend.CLASSIC:
+            # Lazy import: needs ROS2 message packages, absent in mock-only installs.
+            from .adapters.classic_adapter import ClassicGazeboAdapter
+
             return ClassicGazeboAdapter(
                 self.node,
                 timeout=self.config.timeout
             )
         elif backend == GazeboBackend.MODERN:
+            from .adapters.modern_adapter import ModernGazeboAdapter
+
             return ModernGazeboAdapter(
                 self.node,
                 default_world=self.config.world_name,

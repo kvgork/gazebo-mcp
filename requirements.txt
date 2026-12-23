@@ -2,7 +2,7 @@
 # ================================
 
 # MCP Server SDK
-mcp>=0.1.0
+mcp>=1.27,<2
 
 # Configuration
 pydantic>=2.0.0

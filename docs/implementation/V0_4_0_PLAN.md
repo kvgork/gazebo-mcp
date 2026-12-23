@@ -461,7 +461,7 @@ mock backend and requires them to fail, so a live test cannot pass on mock data.
 
 Common rules:
 
-- Lint: `pixi run -e dev ruff check src tests scripts` prints `All checks passed!`. Units in a parallel wave lint
+- Lint: `pixi run -e dev ruff check src tests scripts/wheel_smoke.py` prints `All checks passed!`. Units in a parallel wave lint
   only their own files (`ruff check <own files>`); the orchestrator lints the tree at the join. Never run
   `ruff check --fix` across the tree.
 - Mock suite: `pixi run -e dev pytest -q -m "not gazebo"` (`dangerouslyDisableSandbox: true`). Units in a
@@ -519,11 +519,11 @@ Steps:
     `sim_time > 0`; print `WHEEL SMOKE OK tools=<n>`. 60 s overall limit; non-zero exit otherwise.
 12. `.github/workflows/ci.yml`, wheel smoke step: add
     `GAZEBO_BACKEND=mock /tmp/smoke/bin/python "$GITHUB_WORKSPACE/scripts/wheel_smoke.py"`; update its comment.
-    Lint job: lint `scripts` too.
+    Lint job: lint `scripts/wheel_smoke.py` too (older files in `scripts/` have ruff errors and stay untouched).
 
 Acceptance:
 
-- `pixi run -e dev ruff check src tests scripts` prints `All checks passed!`;
+- `pixi run -e dev ruff check src tests scripts/wheel_smoke.py` prints `All checks passed!`;
   `pixi run -e dev ruff check --target-version py310 scripts/wheel_smoke.py` prints `All checks passed!`.
 - `pixi run -e dev pytest -q tests/unit/test_no_ros_import.py tests/unit/test_packaging_pins.py`: `passed`, no
   `failed`.
@@ -1289,7 +1289,7 @@ execution_shape:
         - "tests/unit/test_no_ros_import.py and tests/unit/test_packaging_pins.py"
         - "scripts/wheel_smoke.py and .github/workflows/ci.yml: start the installed server and call a tool"
       acceptance:
-        - "pixi run -e dev ruff check src tests scripts -> All checks passed!"
+        - "pixi run -e dev ruff check src tests scripts/wheel_smoke.py -> All checks passed!"
         - "pixi run -e dev ruff check --target-version py310 scripts/wheel_smoke.py -> All checks passed!"
         - "pixi run -e dev pytest -q tests/unit/test_no_ros_import.py tests/unit/test_packaging_pins.py -> passed, no failed"
         - "pixi run -e dev pytest -q -m 'not gazebo' -> N passed, 8 skipped, 17 deselected, no failed"
@@ -1493,7 +1493,7 @@ execution_shape:
         - "pixi run -e dev pytest -q on the six files of plan U7 acceptance -> passed, no failed"
         - "pixi run -e dev pytest -q -m 'not gazebo' -> no failed, no error"
         - "GAZEBO_BACKEND=mock pixi run -e dev python scripts/wheel_smoke.py -> WHEEL SMOKE OK tools=30"
-        - "pixi run -e dev ruff check src tests scripts -> All checks passed!"
+        - "pixi run -e dev ruff check src tests scripts/wheel_smoke.py -> All checks passed!"
     - id: U8
       phases: [6]
       depends_on: [U7]
@@ -1562,7 +1562,7 @@ Notes on the shape:
 
 ## 7. Post-join gate (orchestrator, after wave 7)
 
-1. `pixi run -e dev ruff check src tests scripts` prints `All checks passed!`.
+1. `pixi run -e dev ruff check src tests scripts/wheel_smoke.py` prints `All checks passed!`.
 2. `pixi run -e dev pytest -q -m "not gazebo"`: no failures. Record the totals in the changelog entry.
 3. The same mock suite once in the full environment, `pixi run -e full pytest -q -m "not gazebo"`: no
    failures (it has a real `gz` on `PATH`; the conftest must still hide it).

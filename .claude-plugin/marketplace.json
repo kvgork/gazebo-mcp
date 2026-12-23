@@ -12,8 +12,8 @@
         "source": "github",
         "repo": "kvgork/gazebo-mcp"
       },
-      "description": "Control Gazebo simulations from Claude: spawn and drive models, query world and physics state, read sensors, and run Nav2/SLAM workflows over ROS2. Requires a local Gazebo + ROS2 install (pixi provides one).",
-      "version": "0.3.0"
+      "description": "Control Gazebo simulations from Claude: start worlds, step physics, spawn and drive models, read cameras and contacts over ROS2. Requires a local Gazebo + ROS2 install (pixi provides one).",
+      "version": "0.4.0"
     }
   ]
 }
