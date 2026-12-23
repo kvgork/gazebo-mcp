@@ -18,16 +18,23 @@ import pytest
 
 pytest.importorskip("geometry_msgs")
 
-from gazebo_mcp.bridge import gz_cli  # noqa: E402
+from gazebo_mcp.bridge import GazeboBridgeNode, gz_cli  # noqa: E402
 from gazebo_mcp.bridge.adapters import modern_adapter  # noqa: E402
 from gazebo_mcp.bridge.adapters.modern_adapter import ModernGazeboAdapter  # noqa: E402
-from gazebo_mcp.bridge.gazebo_interface import GazeboInterface, WorldInfo  # noqa: E402
+from gazebo_mcp.bridge.gazebo_interface import (  # noqa: E402
+    EntityPose,
+    EntityTwist,
+    GazeboInterface,
+    WorldInfo,
+)
 from gazebo_mcp.utils.exceptions import (  # noqa: E402
+    GazeboMCPError,
     GazeboNotRunningError,
     GazeboServiceError,
     GazeboTimeoutError,
     GzCliNotFoundError,
     ModelNotFoundError,
+    ModelSpawnError,
     NoContactSensorsError,
     RosBridgeUnavailableError,
     StepIncompleteError,
@@ -676,3 +683,97 @@ def test_live_camera_iterations_are_read_after_the_frame(gz, adapter, monkeypatc
     monkeypatch.setattr(gz_cli, "camera_frame", slow_frame)
     image = run(adapter.sensor_camera_image(CAMERA, world=W))
     assert image["observed_at_iterations"] / 1000 >= image["frame_sim_time"]
+
+
+def test_camera_with_a_failed_topic_listing_is_not_an_unknown_topic(gz, adapter):
+    gz.topics = []
+    with pytest.raises(GazeboTimeoutError, match="list topics"):
+        run(adapter.sensor_camera_image(CAMERA, world=W))
+
+
+# ---------------------------------------------------------------------------
+# Gazebo answers "success" once a spawn, delete or pose request is queued, also
+# when it then does nothing. The adapter checks the scene itself.
+
+
+@pytest.fixture
+def scene(gz, clock, adapter, monkeypatch):
+    """A scene holding ``box``; ``scene.effect`` runs when a request is accepted."""
+    pytest.importorskip("ros_gz_interfaces")
+    state = SimpleNamespace(models=["box"], effect=lambda: None, requests=[])
+    monkeypatch.setattr(gz_cli, "scene_model_names", lambda world, timeout=5.0: list(state.models))
+    for name in ("_get_spawn_client", "_get_delete_client", "_get_set_pose_client"):
+        monkeypatch.setattr(adapter, name, lambda world: None)
+
+    async def accepted(client, request, operation):
+        state.requests.append(operation)
+        state.effect()
+        return SimpleNamespace(success=True)
+
+    monkeypatch.setattr(adapter, "_call_service_async", accepted)
+    return state
+
+
+POSE = EntityPose(position=(0.0, 0.0, 1.0), orientation=(0.0, 0.0, 0.0, 1.0))
+BALL = "<sdf version='1.9'><model name='ball'/></sdf>"
+
+
+def test_spawn_waits_until_the_model_is_there(scene, adapter):
+    scene.effect = lambda: scene.models.append("ball")
+    assert run(adapter.spawn_entity("ball", BALL, POSE, W))
+
+
+def test_spawn_refuses_a_name_that_exists(scene, adapter):
+    with pytest.raises(ModelSpawnError, match="already exists"):
+        run(adapter.spawn_entity("box", BALL, POSE, W))
+    assert scene.requests == []
+
+
+def test_spawn_that_gazebo_dropped_is_a_failure(scene, adapter):
+    with pytest.raises(ModelSpawnError, match="did not appear"):
+        run(adapter.spawn_entity("ball", BALL, POSE, W))
+
+
+def test_spawning_a_light_is_not_checked_as_a_model(scene, adapter):
+    light = "<sdf version='1.9'><light name='lamp' type='point'/></sdf>"
+    assert run(adapter.spawn_entity("lamp", light, POSE, W))
+
+
+def test_delete_waits_until_the_model_is_gone(scene, adapter):
+    scene.effect = scene.models.clear
+    assert run(adapter.delete_entity("box", W))
+
+
+def test_delete_that_gazebo_dropped_is_a_failure(scene, adapter):
+    with pytest.raises(GazeboServiceError, match="still there"):
+        run(adapter.delete_entity("box", W))
+
+
+def test_unknown_models_are_not_deleted_or_moved(scene, adapter):
+    with pytest.raises(ModelNotFoundError):
+        run(adapter.delete_entity("nope", W))
+    with pytest.raises(ModelNotFoundError):
+        run(adapter.set_entity_state("nope", POSE, world=W))
+    assert scene.requests == []
+    assert run(adapter.set_entity_state("box", POSE, world=W))
+
+
+def test_velocity_is_unknown_and_cannot_be_set(scene, adapter):
+    assert run(adapter.get_entity_state("box", W))["twist"] is None
+    twist = EntityTwist(linear=(1.0, 0.0, 0.0), angular=(0.0, 0.0, 0.0))
+    with pytest.raises(GazeboMCPError) as caught:
+        run(adapter.set_entity_state("box", POSE, twist, W))
+    assert caught.value.error_code == "NOT_IMPLEMENTED"
+    assert scene.requests == []
+
+
+def test_model_list_takes_one_snapshot(gz, adapter, monkeypatch):
+    calls = []
+    original = gz_cli.pose_snapshot
+    monkeypatch.setattr(
+        gz_cli, "pose_snapshot", lambda *a, **k: calls.append(1) or original(*a, **k)
+    )
+    bridge = GazeboBridgeNode(None, adapter=adapter, world=W)
+    models = bridge.get_model_list(world=W)
+    assert len(models) > 1 and len(calls) == 1
+    assert all(m.pose["position"] and m.twist is None for m in models)

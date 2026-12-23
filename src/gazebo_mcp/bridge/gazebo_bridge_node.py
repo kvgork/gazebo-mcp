@@ -612,6 +612,16 @@ class GazeboBridgeNode:
 
             # Delegate to adapter (gets entity names only):
             try:
+                if getattr(self.adapter, "has_state_snapshot", False) is True:
+                    states = self._run_async(self.adapter.get_entity_states(world=world))
+                    models = [
+                        ModelState(name=name, pose=pose)
+                        for name, pose in states.items()
+                        if name != "ground_plane"
+                    ]
+                    self.logger.info("Retrieved model list", count=len(models), world=world)
+                    return models
+
                 entity_names = self._run_async(
                     self.adapter.list_entities(world=world)
                 )

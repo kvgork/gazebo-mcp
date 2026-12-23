@@ -713,7 +713,8 @@ class MockGazeboAdapter(GazeboInterface):
         ``MAX_IMAGE_DIM``. ``quality`` is accepted for parity but unused (PNG is
         lossless; ``quality`` is reserved for the real backend's JPEG path).
         Returns {"data": <png bytes>, "format": "png", "width", "height",
-        "synthetic": True, "backend": "mock", "frame_sim_time"}. ``step > 0``
+        "synthetic": True, "backend": "mock", "frame_sim_time",
+        "observed_at_iterations"}. ``step > 0``
         advances the world that many steps first.
 
         HONESTY NOTE: the returned frame is a solid-color SYNTHETIC fill, NOT a
@@ -765,6 +766,7 @@ class MockGazeboAdapter(GazeboInterface):
             "synthetic": True,
             "backend": "mock",
             "frame_sim_time": self._world(world).sim_time,
+            "observed_at_iterations": self._iterations(self._world(world)),
         }
 
     @staticmethod

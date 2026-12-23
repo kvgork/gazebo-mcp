@@ -16,11 +16,13 @@ from geometry_msgs.msg import Point, Pose, Quaternion, Vector3
 from ...utils import png
 from ...utils.exceptions import (
     GazeboError,
+    GazeboMCPError,
     GazeboNotRunningError,
     GazeboServiceError,
     GazeboTimeoutError,
     GzCliNotFoundError,
     ModelNotFoundError,
+    ModelSpawnError,
     NoContactSensorsError,
     RosBridgeUnavailableError,
     StepIncompleteError,
@@ -42,6 +44,8 @@ CONTACT_WINDOW_S = 1.0
 CONTACT_STALE_S = 0.1
 POLL_INTERVAL_S = 0.1
 PAUSE_TIMEOUT_S = 2.0
+# How long a queued spawn or delete may take to show in the scene.
+SCENE_CHANGE_TIMEOUT_S = 3.0
 # A step fails when iterations stand still this long ...
 STEP_STALL_S = 3.0
 # ... or when it exceeds max(STEP_MIN_CAP_S, steps * STEP_CAP_PER_STEP_S) overall.
@@ -255,8 +259,11 @@ class ModernGazeboAdapter(GazeboInterface):
         Raises:
             GazeboNotRunningError: If Gazebo not running
             GazeboTimeoutError: If call times out
+            ModelSpawnError: The name is taken, or Gazebo dropped the request.
             GazeboServiceError: If spawn fails
         """
+        if name in await self.list_entities(world):
+            raise ModelSpawnError(name, f"a model of that name already exists in '{world}'")
         client = self._get_spawn_client(world)
 
         # Create Modern Gazebo request
@@ -275,10 +282,7 @@ class ModernGazeboAdapter(GazeboInterface):
         try:
             response = await self._call_service_async(client, request, f"spawn_entity (world={world})")
 
-            if response.success:
-                self.logger.info(f"Spawned entity '{name}' in world '{world}'")
-                return True
-            else:
+            if not response.success:
                 raise GazeboServiceError(
                     "spawn_entity",
                     f"Failed to spawn '{name}' in world '{world}'"
@@ -287,6 +291,28 @@ class ModernGazeboAdapter(GazeboInterface):
             if isinstance(e, GazeboError):
                 raise
             raise GazeboServiceError("spawn_entity", str(e)) from e
+
+        # Lights and actors are not listed as models, so they cannot be checked.
+        is_model = any(tag in sdf for tag in ("<model", "<robot", "<include"))
+        if is_model and not await self._scene_shows(world, name, present=True):
+            raise ModelSpawnError(
+                name, "Gazebo accepted the request, but the model did not appear in the scene"
+            )
+        self.logger.info(f"Spawned entity '{name}' in world '{world}'")
+        return True
+
+    async def _scene_shows(self, world: str, name: str, *, present: bool) -> bool:
+        """
+        Whether model ``name`` becomes present (or absent) in time.
+
+        Gazebo answers "success" once a request is queued, even if it then drops it.
+        """
+        deadline = time.monotonic() + SCENE_CHANGE_TIMEOUT_S
+        while (name in await self._scene_models(world)) is not present:
+            if time.monotonic() >= deadline:
+                return False
+            await asyncio.sleep(POLL_INTERVAL_S)
+        return True
 
     async def delete_entity(
         self,
@@ -302,7 +328,13 @@ class ModernGazeboAdapter(GazeboInterface):
 
         Returns:
             True if deletion successful
+
+        Raises:
+            ModelNotFoundError: If there is no model of that name.
+            GazeboServiceError: If the model is still there afterwards.
         """
+        if name not in await self.list_entities(world):
+            raise ModelNotFoundError(name)
         client = self._get_delete_client(world)
 
         from ros_gz_interfaces.msg import Entity
@@ -316,10 +348,7 @@ class ModernGazeboAdapter(GazeboInterface):
         try:
             response = await self._call_service_async(client, request, f"delete_entity (world={world})")
 
-            if response.success:
-                self.logger.info(f"Deleted entity '{name}' from world '{world}'")
-                return True
-            else:
+            if not response.success:
                 raise GazeboServiceError(
                     "delete_entity",
                     f"Failed to delete '{name}' from world '{world}'"
@@ -329,6 +358,13 @@ class ModernGazeboAdapter(GazeboInterface):
                 raise
             raise GazeboServiceError("delete_entity", str(e)) from e
 
+        if not await self._scene_shows(world, name, present=False):
+            raise GazeboServiceError(
+                "delete_entity", f"Gazebo accepted the request, but '{name}' is still there"
+            )
+        self.logger.info(f"Deleted entity '{name}' from world '{world}'")
+        return True
+
     async def get_entity_state(
         self,
         name: str,
@@ -337,7 +373,7 @@ class ModernGazeboAdapter(GazeboInterface):
         """
         Get entity state (pose) from Modern Gazebo.
 
-        Twist is not published on the pose-info topic, so it is returned as zeros.
+        Twist is not published on the pose-info topic, so it is ``None`` (unknown).
 
         Args:
             name: Model name
@@ -355,8 +391,11 @@ class ModernGazeboAdapter(GazeboInterface):
         return {
             "name": name,
             "pose": states[name],
-            "twist": {"linear": [0.0, 0.0, 0.0], "angular": [0.0, 0.0, 0.0]},
+            "twist": None,
         }
+
+    # get_entity_states covers every model in one read; a state per model costs ~0.4 s.
+    has_state_snapshot = True
 
     async def get_entity_states(self, world: str = "default") -> dict[str, dict]:
         """
@@ -390,17 +429,24 @@ class ModernGazeboAdapter(GazeboInterface):
         Args:
             name: Entity name
             pose: Target pose
-            twist: Target twist (currently ignored - not supported by SetEntityPose)
+            twist: Must be None; SetEntityPose cannot set a velocity
             world: Target world name
 
         Returns:
             True if pose set successfully
+
+        Raises:
+            GazeboMCPError: NOT_IMPLEMENTED when ``twist`` is given.
+            ModelNotFoundError: If there is no model of that name.
         """
         if twist is not None:
-            self.logger.warning(
-                "Twist parameter ignored. Modern Gazebo SetEntityPose only supports pose. "
-                "Use velocity topics to control entity twist."
+            raise GazeboMCPError(
+                "Modern Gazebo cannot set a model's velocity directly",
+                "NOT_IMPLEMENTED",
+                ["Set only the pose", "Drive the model with a velocity topic or actuate_wrench"],
             )
+        if name not in await self.list_entities(world):
+            raise ModelNotFoundError(name)
 
         client = self._get_set_pose_client(world)
 
@@ -1345,7 +1391,10 @@ class ModernGazeboAdapter(GazeboInterface):
             raise ValueError("step must be >= 0")
         max_width, max_height = (int(part) for part in resolution.lower().split("x"))
         stats = await self._require_world(world)
-        if topic not in await self._cli(gz_cli.topic_list, timeout=TOPIC_LIST_TIMEOUT_S):
+        topics = await self._cli(gz_cli.topic_list, timeout=TOPIC_LIST_TIMEOUT_S)
+        if not topics:  # a running world always has topics, so the listing failed
+            raise GazeboTimeoutError("list topics", TOPIC_LIST_TIMEOUT_S)
+        if topic not in topics:
             raise KeyError(topic)
 
         if step == 0:
