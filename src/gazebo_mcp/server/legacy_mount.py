@@ -1,37 +1,26 @@
 """
-Legacy-tool unification (P3): mount the 69 curated legacy tools as *native*
-FastMCP tools on the unified app, so ONE FastMCP server serves the lean (19) +
-legacy (69) surfaces over both stdio AND Streamable HTTP.
+Mount the 69 legacy tools as *native* FastMCP tools, on request only.
 
-Why this works (and why the P0-B attempt did not)
---------------------------------------------------
-FastMCP infers a tool's argument model (``FuncMetadata.arg_model``) from the
-Python function's **typed signature** via ``inspect.signature(fn, eval_str=True)``
-(see ``mcp.server.fastmcp.utilities.func_metadata.func_metadata``). The call path
-validates incoming arguments against that inferred model. P0-B tried to keep a
-``**kwargs`` closure and override ``Tool.parameters`` with the curated JSON
-schema — ``tools/list`` looked right, but ``tools/call`` rejected the real
-arguments because the inferred ``arg_model`` knew nothing about them.
+Nothing is mounted unless ``GAZEBO_LEGACY_TOOLS=1``; the default surface is the
+lean tools of ``gazebo_mcp.server.app``. A tool that is gated by
+``gazebo_mcp.tools._honesty.mock_only`` says so at the start of its description.
 
-This module instead synthesizes, for each legacy tool, a closure whose
-``__signature__`` mirrors the curated JSON schema (typed, named, defaulted
-params). ``Tool.from_function`` / ``mcp.add_tool`` then infer an ``arg_model``
-that matches the curated surface, so the tool both LISTS with the right schema
-AND CALLS correctly. The closure body delegates to the original adapter handler
-and replicates ``sdk_app``'s payload shape verbatim.
-
-Deprecation honor (P2 #17)
---------------------------
-``GAZEBO_LEGACY_TOOLS`` (default ``"1"``):
-- ``"1"`` (default): mount all 69 legacy tools (back-compat).
-- ``"0"``: mount legacy MINUS the 8 deprecated advanced-sensor tools
-  (the 7 advanced-sensor tools + ``subscribe_sensor_stream``).
+Why the synthesized signature
+-----------------------------
+FastMCP infers a tool's argument model from the Python function's typed
+signature and validates ``tools/call`` arguments against it. A ``**kwargs``
+closure with an overridden JSON schema lists correctly but rejects the real
+arguments. This module therefore synthesizes, for each legacy tool, a closure
+whose ``__signature__`` mirrors the curated JSON schema (typed, named, defaulted
+params), so the tool both lists with the right schema and can be called. The
+closure body delegates to the original adapter handler.
 """
 
 from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 import time
 from collections.abc import Callable
 from typing import Any, Literal
@@ -39,6 +28,7 @@ from typing import Any, Literal
 from mcp.server.fastmcp import Context
 
 from gazebo_mcp.server import registry as _registry
+from gazebo_mcp.tools import _honesty
 from gazebo_mcp.tools._bridge_helper import (
     get_bridge_for_ctx,
     reset_current_bridge,
@@ -62,22 +52,7 @@ _JSON_TO_HINT: dict[str, Any] = {
     "object": dict,
 }
 
-# Deprecated advanced-sensor tools (P2 #17). The curated registry exposes these
-# under their ``gazebo_``-prefixed names; the spec lists the bare names. We match
-# the prefixed names actually present in the registry. Unmounted when
-# ``GAZEBO_LEGACY_TOOLS == "0"``.
-_DEPRECATED_LEGACY_TOOLS = frozenset(
-    {
-        "gazebo_fuse_sensor_data",
-        "gazebo_visualize_sensor_data",
-        "gazebo_process_sensor_data",
-        "gazebo_calibrate_sensor",
-        "gazebo_record_sensor_stream",
-        "gazebo_detect_objects_in_view",
-        "gazebo_segment_camera_image",
-        "gazebo_subscribe_sensor_stream",
-    }
-)
+_MOCK_ONLY_PREFIX = "MOCK-ONLY: returns NOT_IMPLEMENTED on a real backend. "
 
 
 def _hint_for(pschema: dict[str, Any]) -> Any:
@@ -261,28 +236,25 @@ def _make_legacy_closure(
     return _tool
 
 
+def _is_mock_only(handler: Callable) -> bool:
+    return handler.__name__ in _honesty.GATED.get(handler.__module__, ())
+
+
 def register_legacy_tools(mcp) -> int:
-    """Mount the curated legacy tools onto ``mcp`` as native FastMCP tools.
+    """Mount the legacy tools onto ``mcp`` if ``GAZEBO_LEGACY_TOOLS=1``.
 
-    Reuses ``sdk_app._build_registry()`` as the source of truth. For each
-    ``(types.Tool, handler)`` it builds a typed-signature closure (the proven
-    recipe) and registers it via ``mcp.add_tool``.
-
-    - **Lean-tool collisions:** legacy names that duplicate an already-registered
-      lean tool are SKIPPED (lean wins; a debug line is logged).
-    - **Deprecation gate (P2 #17):** when ``GAZEBO_LEGACY_TOOLS == "0"`` the 8
-      deprecated advanced-sensor tools are NOT mounted; otherwise (default) all
-      are mounted.
+    The curated registry is the source of truth: each ``(types.Tool, handler)``
+    becomes a typed-signature closure added with ``mcp.add_tool``. A name that
+    a lean tool already has is skipped (lean wins).
 
     Args:
         mcp: The ``FastMCP`` app (lean tools already registered).
 
     Returns:
-        The number of legacy tools actually mounted.
+        The number of legacy tools mounted (0 without the opt-in).
     """
-    import os
-
-    exclude_deprecated = os.getenv("GAZEBO_LEGACY_TOOLS", "1") == "0"
+    if os.getenv("GAZEBO_LEGACY_TOOLS") != "1":
+        return 0
 
     tools, handlers = _registry.build_registry()
 
@@ -290,14 +262,9 @@ def register_legacy_tools(mcp) -> int:
     existing = set(mcp._tool_manager._tools.keys())
 
     mounted = 0
-    skipped_deprecated = 0
     skipped_collision = 0
     for mcp_tool in tools:
         name = mcp_tool.name
-
-        if exclude_deprecated and name in _DEPRECATED_LEGACY_TOOLS:
-            skipped_deprecated += 1
-            continue
 
         if name in existing:
             _logger.debug(
@@ -310,16 +277,18 @@ def register_legacy_tools(mcp) -> int:
             "properties": mcp_tool.inputSchema.get("properties", {}),
             "required": mcp_tool.inputSchema.get("required", []),
         }
-        fn = _make_legacy_closure(name, params_schema, handlers[name])
-        mcp.add_tool(fn, name=name, description=mcp_tool.description)
+        handler = handlers[name]
+        description = mcp_tool.description
+        if _is_mock_only(handler):
+            description = _MOCK_ONLY_PREFIX + description
+        fn = _make_legacy_closure(name, params_schema, handler)
+        mcp.add_tool(fn, name=name, description=description)
         existing.add(name)
         mounted += 1
 
     _logger.info(
-        "Legacy tools mounted on unified FastMCP app",
+        "Legacy tools mounted",
         mounted=mounted,
-        skipped_deprecated=skipped_deprecated,
         skipped_collision=skipped_collision,
-        exclude_deprecated=exclude_deprecated,
     )
     return mounted

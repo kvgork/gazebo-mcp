@@ -164,11 +164,11 @@ class GazeboNotRunningError(GazeboError):
             message=message,
             error_code="GAZEBO_NOT_RUNNING",
             suggestions=[
-                "Start Gazebo: ros2 launch gazebo_ros gazebo.launch.py",
-                "Check Gazebo status: ros2 topic list | grep gazebo",
-                "Check for Gazebo processes: ps aux | grep gazebo"
+                "Start a world with world_start(sdf_path=...), or run: gz sim -s -r <world.sdf>",
+                "A Gazebo started elsewhere is only visible with the same GZ_PARTITION",
+                "Without any Gazebo, set GAZEBO_BACKEND=mock"
             ],
-            example_fix="ros2 launch gazebo_ros gazebo.launch.py"
+            example_fix="world_start(sdf_path='/absolute/path/to/world.sdf')"
         )
 
 

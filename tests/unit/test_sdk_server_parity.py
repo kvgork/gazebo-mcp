@@ -32,9 +32,10 @@ def test_registry_has_expected_tool_count():
     assert all(n.startswith("gazebo_") for n in names)
 
 
-def test_unified_app_mounts_every_registry_tool():
+def test_unified_app_mounts_every_registry_tool(monkeypatch):
     """Every curated registry tool name is served by the unified FastMCP app
     (name-level parity — the surviving guarantee after the low-level server retire)."""
+    monkeypatch.setenv("GAZEBO_LEGACY_TOOLS", "1")
 
     async def _run():
         tools, _ = build_registry()

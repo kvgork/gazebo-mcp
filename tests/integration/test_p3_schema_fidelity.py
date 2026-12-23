@@ -32,8 +32,9 @@ def _schema(tools, name):
     raise AssertionError(f"tool {name!r} not found on the unified app")
 
 
-def test_legacy_array_param_advertises_item_typing():
+def test_legacy_array_param_advertises_item_typing(monkeypatch):
     """An array-of-string legacy param must advertise items:{type:string}."""
+    monkeypatch.setenv("GAZEBO_LEGACY_TOOLS", "1")
 
     async def _run():
         mcp = build_app()
@@ -49,8 +50,9 @@ def test_legacy_array_param_advertises_item_typing():
     anyio.run(_run)
 
 
-def test_legacy_array_of_object_param_advertises_object_items():
+def test_legacy_array_of_object_param_advertises_object_items(monkeypatch):
     """An array-of-object legacy param must advertise items:{type:object}."""
+    monkeypatch.setenv("GAZEBO_LEGACY_TOOLS", "1")
 
     async def _run():
         mcp = build_app()

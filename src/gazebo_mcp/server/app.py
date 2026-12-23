@@ -1,50 +1,47 @@
 """
-FastMCP application for the lean P0-B tool surface (``world_*`` / ``scene_*``).
+FastMCP application: the one MCP server, over stdio and Streamable HTTP.
 
-Decision (P0-B, locked): introduce FastMCP now. The nine lean tools are authored
-here as real ``@mcp.tool()`` async functions that delegate to the framework-agnostic
-implementations in ``gazebo_mcp.tools.world`` and ``gazebo_mcp.tools.scene`` and
-return ``result.to_dict()``.
+Every lean tool is a thin ``@mcp.tool()`` wrapper around a function of
+``gazebo_mcp.tools``. The wrapper docstrings (or ``description=``) and
+annotations are all an agent sees of a tool.
 
-Legacy unification — UNIFIED IN P3
-----------------------------------
-The 69 curated legacy tools are now mounted onto this same FastMCP instance as
-*native* callable tools (see ``gazebo_mcp.server.legacy_mount``), so ONE
-FastMCP server serves the lean (19) + legacy (69) surfaces over BOTH stdio and
-Streamable HTTP. The P0-B blocker (``tools/call`` rejecting curated arguments
-because FastMCP inferred an ``arg_model`` from a ``**kwargs`` closure) is solved
-by synthesizing a closure whose ``__signature__`` mirrors each curated JSON
-schema — so the inferred ``arg_model`` matches the curated surface and calls
-succeed. ``register_legacy_tools(mcp)`` runs after the lean tools below.
-
-This app is the SOLE server. The hand-rolled ``GazeboMCPServer`` and the
-low-level ``sdk_app`` (``gazebo-mcp-sdk``) were deleted in C3 — there is no
-revert path to them.
-
-The ``GAZEBO_LEGACY_TOOLS`` env var (default ``"1"``) gates the deprecated 8
-advanced-sensor tools: ``"1"`` mounts all 69 (back-compat); ``"0"`` mounts the
-61 non-deprecated legacy tools only.
+Surface
+-------
+- ``LEAN_TOOL_NAMES``: the 30 default tools.
+- ``LIFECYCLE_TOOL_NAMES``: the 5 of them that start processes or write files.
+  Over HTTP, which has no authentication, they are registered only with
+  ``GAZEBO_MCP_ALLOW_LIFECYCLE=1``, which leaves 25 by default.
+- ``GAZEBO_LEGACY_TOOLS=1`` adds the 69 legacy tools
+  (see ``gazebo_mcp.server.legacy_mount``).
+- ``GAZEBO_SIM_TOOLS=1`` adds 5 ``sim_*`` shims.
 """
 
 import base64
+import inspect
+import json
 import os
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
 from mcp.server.fastmcp import Context, FastMCP, Image
-from mcp.types import TextContent
+from mcp.types import TextContent, ToolAnnotations
 
+from gazebo_mcp import __version__
 from gazebo_mcp.server.legacy_mount import register_legacy_tools
 from gazebo_mcp.server.resources.sensors import register_sensor_resources
 from gazebo_mcp.server.session import GazeboSession
 from gazebo_mcp.tools import actuate as _actuate
+from gazebo_mcp.tools import batch as _batch
+from gazebo_mcp.tools import lifecycle as _lifecycle
+from gazebo_mcp.tools import observe as _observe
 from gazebo_mcp.tools import param as _param
 from gazebo_mcp.tools import scene as _scene
 from gazebo_mcp.tools import sensor as _sensor
 from gazebo_mcp.tools import sim as _sim
 from gazebo_mcp.tools import world as _world
 from gazebo_mcp.tools._bridge_helper import (
+    backend_is_mock,
     get_bridge_for_ctx,
     reset_current_bridge,
     set_current_bridge,
@@ -74,7 +71,62 @@ _SESSIONS_KEY = "sessions"
 # oldest (insertion-order = LRU-ish) session and aclose() its bridge.
 MAX_HTTP_SESSIONS = 64
 
-__all__ = ["GazeboSession", "app_lifespan", "build_app", "get_session"]
+LIFECYCLE_TOOL_NAMES = frozenset(
+    {"world_start", "world_stop", "world_save", "world_validate", "world_replay"}
+)
+LEAN_TOOL_NAMES = LIFECYCLE_TOOL_NAMES | frozenset(
+    {
+        "world_step",
+        "world_step_observe",
+        "world_run_batch",
+        "world_pause",
+        "world_resume",
+        "world_reset",
+        "world_get_stats",
+        "world_set_physics",
+        "world_seed",
+        "scene_spawn",
+        "scene_get_state",
+        "scene_set_state",
+        "scene_remove",
+        "scene_list_models",
+        "scene_get_contacts",
+        "actuate_wrench",
+        "actuate_clear_wrench",
+        "actuate_joint",
+        "actuate_joint_trajectory",
+        "sensor_list",
+        "sensor_snapshot",
+        "sensor_camera_image",
+        "param_list",
+        "param_get",
+        "param_set",
+    }
+)
+
+# Metadata of a camera frame that goes to the client next to the image.
+_FRAME_KEYS = (
+    "width",
+    "height",
+    "source_width",
+    "source_height",
+    "frame_sim_time",
+    "observed_at_iterations",
+)
+
+# The hints of the tools: reads, state changes, and changes that discard state.
+_READ = ToolAnnotations(readOnlyHint=True)
+_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False)
+_DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True)
+
+__all__ = [
+    "LEAN_TOOL_NAMES",
+    "LIFECYCLE_TOOL_NAMES",
+    "GazeboSession",
+    "app_lifespan",
+    "build_app",
+    "get_session",
+]
 
 
 async def _with_session_bridge(
@@ -93,12 +145,29 @@ async def _with_session_bridge(
     The bind is always reset in ``finally`` (contextvars are copied per asyncio
     Task, so concurrent HTTP requests never clobber each other's binding).
     """
-    bridge = await get_bridge_for_ctx(ctx)
+    try:
+        bridge = await get_bridge_for_ctx(ctx)
+    except Exception as e:  # noqa: BLE001 — the delegate reports it, structured
+        _logger.debug("No bridge to bind for this call", error=str(e))
+        return await coro_fn()
     token = set_current_bridge(bridge)
     try:
         return await coro_fn()
     finally:
         reset_current_bridge(token)
+
+
+async def _lifecycle_call(
+    ctx: Context | None, coro_fn: Callable[[], Awaitable[Any]]
+) -> Any:
+    """Run a lifecycle delegate; only the mock backend needs the session's bridge.
+
+    Mock worlds live on that bridge. On a real backend the lifecycle tools must
+    work with no bridge at all, since no Gazebo may be running yet.
+    """
+    if backend_is_mock():
+        return await _with_session_bridge(ctx, coro_fn)
+    return await coro_fn()
 
 
 async def _to_dict(result_coro: Awaitable[Any]) -> dict:
@@ -148,6 +217,10 @@ async def app_lifespan(server: FastMCP):
     ``mcp.server.lowlevel.server.Server.run``). mcp 1.27.1 exposes no per-HTTP-
     session teardown callback into the FastMCP lifespan-context state, so we
     close every cached session here on server shutdown (mock = no-op-safe).
+
+    The managed Gazebo is deliberately NOT stopped here: the SDK enters this
+    lifespan once per session, so a closing HTTP session would kill the world of
+    the others. Its supervisor stops it when the server process ends.
     """
     # The default/stdio session binds to the process singleton so the lean tools
     # (which call get_bridge() directly) and this session share one world.
@@ -257,47 +330,108 @@ async def get_session(ctx: Context | None) -> GazeboSession:
     return session
 
 
-def build_app() -> FastMCP:
-    """Build the unified FastMCP app: 19 lean tools + the curated legacy tools.
+def _register_lifecycle_tools(mcp: FastMCP) -> None:
+    """Register the tools that start processes or write files on this machine."""
 
-    The 19 lean ``@mcp.tool`` functions are registered first, then
-    ``register_legacy_tools(mcp)`` mounts the curated legacy tools as native
-    FastMCP tools (P3 unification — see module docstring). Result: one FastMCP
-    app serving lean + legacy over both stdio and Streamable HTTP.
+    @mcp.tool(annotations=_WRITE)
+    async def world_start(
+        sdf_path: str,
+        paused: bool = False,
+        record_path: str | None = None,
+        with_ros_bridge: bool = True,
+        headless_rendering: bool = True,
+        timeout: float = 30.0,
+        ctx: Context | None = None,
+    ) -> dict:
+        """Start a headless Gazebo on a world file and make it the default world. Needs gz on
+        PATH. One managed world at a time; end it with world_stop. record_path records into
+        a new or empty directory. with_ros_bridge is needed to spawn, move and remove
+        models. missing_systems lists world plugins the file lacks and what that disables.
+        """
+        return await _lifecycle_call(
+            ctx,
+            lambda: _to_dict(
+                _lifecycle.world_start(
+                    sdf_path=sdf_path,
+                    paused=paused,
+                    record_path=record_path,
+                    with_ros_bridge=with_ros_bridge,
+                    headless_rendering=headless_rendering,
+                    timeout=timeout,
+                )
+            ),
+        )
 
-    The ``GAZEBO_LEGACY_TOOLS`` env var (default ``"1"``) gates only the
-    deprecated 8 advanced-sensor tools: legacy is always mounted; ``"0"`` simply
-    excludes those 8 (P2 #17).
+    @mcp.tool(annotations=_DESTRUCTIVE)
+    async def world_stop(ctx: Context | None = None) -> dict:
+        """Stop the Gazebo this server started (never any other); unsaved state is lost."""
+        return await _lifecycle_call(ctx, lambda: _to_dict(_lifecycle.world_stop()))
 
-    The ``GAZEBO_SIM_TOOLS`` env var (default ``"0"``, OPTIONAL/non-default —
-    P4) additionally mounts 5 ``sim_*`` tools (a thin REP-2018
-    ``simulation_interfaces`` portability shim routed to the scene_*/world_*
-    tools above) when set to ``"1"``. Absent/``"0"`` leaves the default tool
-    surface unchanged.
+    @mcp.tool(annotations=_WRITE)
+    async def world_save(
+        output_path: str, world: str | None = None, ctx: Context | None = None
+    ) -> dict:
+        """Save the running world to a new .sdf or .world file; never overwrites."""
+        return await _lifecycle_call(
+            ctx,
+            lambda: _to_dict(_lifecycle.world_save(output_path=output_path, world=world)),
+        )
+
+    @mcp.tool(annotations=_READ)
+    async def world_validate(
+        sdf_path: str | None = None, sdf: str | None = None, ctx: Context | None = None
+    ) -> dict:
+        """Check a world file or an SDF string (pass exactly one) without starting anything.
+        Without gz only the XML is checked (see validator).
+        """
+        return await _lifecycle_call(
+            ctx, lambda: _to_dict(_lifecycle.world_validate(sdf_path=sdf_path, sdf=sdf))
+        )
+
+    @mcp.tool(annotations=_WRITE)
+    async def world_replay(
+        log_path: str,
+        paused: bool = False,
+        timeout: float = 30.0,
+        ctx: Context | None = None,
+    ) -> dict:
+        """Play a recording (a record_path directory) in a headless Gazebo. The replay world is
+        named "default". A finished replay pauses on its last state and stays readable.
+        End it with world_stop.
+        """
+        return await _lifecycle_call(
+            ctx,
+            lambda: _to_dict(
+                _lifecycle.world_replay(log_path=log_path, paused=paused, timeout=timeout)
+            ),
+        )
+
+
+def build_app(transport: str = "stdio") -> FastMCP:
+    """Build the FastMCP app for ``transport`` (``"stdio"`` or ``"http"``).
+
+    30 lean tools; over ``"http"`` the 5 lifecycle tools are left out, unless
+    ``GAZEBO_MCP_ALLOW_LIFECYCLE=1``. ``GAZEBO_SIM_TOOLS=1`` adds the 5
+    ``sim_*`` shims and ``GAZEBO_LEGACY_TOOLS=1`` the 69 legacy tools.
     """
     mcp = FastMCP("gazebo-mcp", lifespan=app_lifespan)
+    # FastMCP takes no version and would announce the SDK's own.
+    mcp._mcp_server.version = __version__
+    lifecycle_enabled = transport != "http" or os.getenv("GAZEBO_MCP_ALLOW_LIFECYCLE") == "1"
 
     # ------------------------------- world_* -------------------------------
 
-    @mcp.tool()
+    @mcp.tool(annotations=_WRITE)
     async def world_step(
-        steps: int = 1, world: str = "default", ctx: Context | None = None
+        steps: int = 1, world: str | None = None, ctx: Context | None = None
     ) -> dict:
-        """Advance the simulation by N physics steps.
-
-        FIX-F5 (P5 hardening): physics is ALWAYS a single native adapter call —
-        it is never chunked. A prior chunked-stepping design advanced the sim in
-        fixed-size slices to emit incremental progress, but that made the FINAL
-        POSE depend on whether a progressToken was present (chunking is not
-        composable with the mock's from-rest integration — see
-        ``mock_adapter.step``'s docstring). Progress is now reported from
-        INSIDE the single adapter call instead (an evenly-spaced cosmetic ramp
-        for the mock backend; a no-op for backends that don't support it yet),
-        so the result is physics-IDENTICAL regardless of whether a listener is
-        attached. ``report_progress`` is best-effort: a progress failure never
-        fails the tool.
+        """Advance the simulation by exactly N physics steps and leave the world paused.
+        Fails with STEP_INCOMPLETE if the steps do not all run.
         """
 
+        # Physics is always one native adapter call, never chunked: chunking made
+        # the final pose depend on whether a progressToken was present. Progress
+        # is reported from inside that call and never fails the tool.
         async def _run() -> dict:
             progress_cb = None
             if ctx is not None and steps > 1 and _has_progress_token(ctx):
@@ -316,14 +450,14 @@ def build_app() -> FastMCP:
 
         return await _with_session_bridge(ctx, _run)
 
-    @mcp.tool()
+    @mcp.tool(annotations=_WRITE)
     async def world_set_physics(
         step_size: float | None = None,
         rtf: float | None = None,
-        world: str = "default",
+        world: str | None = None,
         ctx: Context | None = None,
     ) -> dict:
-        """Set physics step size and/or real-time factor (best-effort)."""
+        """Set physics step size and/or real-time factor; fails if the backend cannot apply it."""
         return await _with_session_bridge(
             ctx,
             lambda: _to_dict(
@@ -331,25 +465,28 @@ def build_app() -> FastMCP:
             ),
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=_WRITE)
     async def world_seed(
-        value: int, world: str = "default", ctx: Context | None = None
+        value: int, world: str | None = None, ctx: Context | None = None
     ) -> dict:
-        """Set the simulation random seed (best-effort)."""
+        """Set the random seed. A real modern Gazebo cannot set one at runtime, so it fails there.
+        """
         return await _with_session_bridge(
             ctx, lambda: _to_dict(_world.world_seed(value=value, world=world))
         )
 
-    @mcp.tool()
-    async def world_get_stats(world: str = "default", ctx: Context | None = None) -> dict:
-        """Best-effort read of simulation stats (sim_time, step_size, rtf)."""
+    @mcp.tool(annotations=_READ)
+    async def world_get_stats(world: str | None = None, ctx: Context | None = None) -> dict:
+        """Read sim_time, real_time, iterations, paused, rtf, step_size, world and backend.
+        A value the backend cannot report is null (rtf and step_size of a paused real world).
+        """
         return await _with_session_bridge(
             ctx, lambda: _to_dict(_world.world_get_stats(world=world))
         )
 
     # ------------------------------- scene_* -------------------------------
 
-    @mcp.tool()
+    @mcp.tool(annotations=_WRITE)
     async def scene_spawn(
         name: str,
         sdf: str,
@@ -360,10 +497,10 @@ def build_app() -> FastMCP:
         qy: float = 0.0,
         qz: float = 0.0,
         qw: float = 1.0,
-        world: str = "default",
+        world: str | None = None,
         ctx: Context | None = None,
     ) -> dict:
-        """Spawn an entity from SDF/URDF content at the given pose."""
+        """Spawn a model from SDF/URDF XML at a pose; fails if it does not appear in the scene."""
         return await _with_session_bridge(
             ctx,
             lambda: _to_dict(
@@ -373,16 +510,18 @@ def build_app() -> FastMCP:
             ),
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=_READ)
     async def scene_get_state(
-        name: str, world: str = "default", ctx: Context | None = None
+        name: str, world: str | None = None, ctx: Context | None = None
     ) -> dict:
-        """Get the current pose/twist of a model."""
+        """Get the pose of a model. twist is null when the velocity is unknown, as on a real
+        modern Gazebo.
+        """
         return await _with_session_bridge(
             ctx, lambda: _to_dict(_scene.scene_get_state(name=name, world=world))
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=_WRITE)
     async def scene_set_state(
         name: str,
         x: float,
@@ -392,10 +531,10 @@ def build_app() -> FastMCP:
         qy: float = 0.0,
         qz: float = 0.0,
         qw: float = 1.0,
-        world: str = "default",
+        world: str | None = None,
         ctx: Context | None = None,
     ) -> dict:
-        """Set the pose of an existing model."""
+        """Set the pose of an existing model (MODEL_NOT_FOUND if absent)."""
         return await _with_session_bridge(
             ctx,
             lambda: _to_dict(
@@ -405,25 +544,25 @@ def build_app() -> FastMCP:
             ),
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=_DESTRUCTIVE)
     async def scene_remove(
-        name: str, world: str = "default", ctx: Context | None = None
+        name: str, world: str | None = None, ctx: Context | None = None
     ) -> dict:
-        """Delete an entity from the world."""
+        """Delete a model from the world (MODEL_NOT_FOUND if absent)."""
         return await _with_session_bridge(
             ctx, lambda: _to_dict(_scene.scene_remove(name=name, world=world))
         )
 
-    @mcp.tool()
-    async def scene_list_models(world: str = "default", ctx: Context | None = None) -> dict:
-        """List the names of all models in the world."""
+    @mcp.tool(annotations=_READ)
+    async def scene_list_models(world: str | None = None, ctx: Context | None = None) -> dict:
+        """List the names of the models in the world."""
         return await _with_session_bridge(
             ctx, lambda: _to_dict(_scene.scene_list_models(world=world))
         )
 
     # ------------------------------ actuate_* ------------------------------
 
-    @mcp.tool()
+    @mcp.tool(annotations=_WRITE)
     async def actuate_wrench(
         entity: str,
         fx: float = 0.0,
@@ -434,10 +573,13 @@ def build_app() -> FastMCP:
         tz: float = 0.0,
         duration: float = 0.0,
         persistent: bool = False,
-        world: str = "default",
+        world: str | None = None,
         ctx: Context | None = None,
     ) -> dict:
-        """Apply a wrench (force + torque) to an entity via the wrench topic."""
+        """Apply a force and torque to a model. Needs your own ROS bridge for the wrench
+        topic and the ApplyLinkWrench world system. On a real Gazebo the wrench stays
+        applied until actuate_clear_wrench; duration and persistent are ignored there.
+        """
         return await _with_session_bridge(
             ctx,
             lambda: _to_dict(
@@ -456,25 +598,27 @@ def build_app() -> FastMCP:
             ),
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=_WRITE)
     async def actuate_clear_wrench(
-        entity: str, world: str = "default", ctx: Context | None = None
+        entity: str, world: str | None = None, ctx: Context | None = None
     ) -> dict:
-        """Clear any wrench applied to an entity."""
+        """Clear the wrench applied to a model. Needs your own ROS bridge for the wrench topic."""
         return await _with_session_bridge(
             ctx, lambda: _to_dict(_actuate.actuate_clear_wrench(entity=entity, world=world))
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=_WRITE)
     async def actuate_joint(
         model: str,
         joint: str,
         mode: str = "pos",
         value: float = 0.0,
-        world: str = "default",
+        world: str | None = None,
         ctx: Context | None = None,
     ) -> dict:
-        """Command a single joint (pos/vel/force), validated against the manifest."""
+        """Command one joint (mode pos, vel or force), checked against the model manifest.
+        Needs your own ROS bridge for the joint command topics.
+        """
         return await _with_session_bridge(
             ctx,
             lambda: _to_dict(
@@ -484,19 +628,17 @@ def build_app() -> FastMCP:
             ),
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=_WRITE)
     async def actuate_joint_trajectory(
         model: str,
         points: list,
-        world: str = "default",
+        world: str | None = None,
         joint_names: list | None = None,
         ctx: Context | None = None,
     ) -> dict:
-        """Command a joint trajectory ([{positions, time_from_start}, ...]) for a model.
-
-        Pass ``joint_names`` (index-aligned to each waypoint's ``positions``) to
-        enforce per-waypoint manifest limits; without it only shape + timing are
-        validated.
+        """Command a joint trajectory [{positions, time_from_start}, ...]. Needs your own ROS
+        bridge for the joint trajectory topic. joint_names (aligned to positions) enables
+        per-waypoint limit checks; without it only shape and timing are checked.
         """
         return await _with_session_bridge(
             ctx,
@@ -509,16 +651,16 @@ def build_app() -> FastMCP:
 
     # ------------------------------- sensor_* ------------------------------
 
-    @mcp.tool()
+    @mcp.tool(annotations=_READ)
     async def sensor_list(
         sensor_type: str | None = None,
-        world: str = "default",
+        world: str | None = None,
         response_format: str = "detailed",
         ctx: Context | None = None,
     ) -> dict:
-        """List sensors in the world (each descriptor carries health), optionally
-        filtered by type. response_format 'concise' trims each descriptor to
-        {name,topic,type,health} for token economy; 'detailed' (default) keeps all."""
+        """List sensors, optionally of one type. response_format "concise" keeps only name,
+        topic, type and health.
+        """
         return await _with_session_bridge(
             ctx,
             lambda: _to_dict(
@@ -528,80 +670,189 @@ def build_app() -> FastMCP:
             ),
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=_READ)
     async def sensor_snapshot(
-        topic: str, world: str = "default", ctx: Context | None = None
+        topic: str, world: str | None = None, ctx: Context | None = None
     ) -> dict:
-        """Get the latest typed one-shot sample for the sensor publishing on a topic."""
+        """Get one sample from a sensor topic. A real Gazebo publishes only while sim time
+        advances, so a paused world returns WORLD_PAUSED.
+        """
         return await _with_session_bridge(
             ctx, lambda: _to_dict(_sensor.sensor_snapshot(topic=topic, world=world))
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=_WRITE)
     async def sensor_camera_image(
         topic: str,
         resolution: str = "640x480",
         quality: int = 60,
-        world: str = "default",
+        step: int = 0,
+        world: str | None = None,
         ctx: Context | None = None,
     ):
-        """Capture a one-shot camera image; returns an Image on success, else a structured error.
-
-        When the backend marks the frame as synthetic (the mock solid-color
-        fill), the success return is a content LIST ``[Image, TextContent]``
-        where the trailing text warns "synthetic mock frame (backend=mock)" so a
-        vision consumer cannot mistake the fill for a real rendered frame. The
-        Image is always first, so callers that read ``content[0]`` are unchanged.
+        """Capture a camera image (PNG, never upscaled; quality is ignored). Cameras publish
+        only while sim time advances: step=0 reads a running world, step>0 advances that
+        many steps (at least sensor period / step size, e.g. 100), captures and leaves the
+        world paused. Takes a few seconds on a real Gazebo.
         """
         result = await _with_session_bridge(
             ctx,
             lambda: _sensor.sensor_camera_image(
-                topic=topic, resolution=resolution, quality=quality, world=world
+                topic=topic, resolution=resolution, quality=quality, step=step, world=world
             ),
         )
-        if result.success:
-            image = Image(
-                data=base64.b64decode(result.data["image_b64"]),
-                format=result.data["format"],
+        if not result.success:
+            return result.to_dict()
+        data = result.data
+        content: list = [Image(data=base64.b64decode(data["image_b64"]), format=data["format"])]
+        if data.get("synthetic"):
+            backend = data.get("backend", "mock")
+            content.append(
+                TextContent(type="text", text=f"synthetic mock frame (backend={backend})")
             )
-            if result.data.get("synthetic"):
-                backend = result.data.get("backend", "mock")
-                return [
-                    image,
-                    TextContent(
-                        type="text",
-                        text=f"synthetic mock frame (backend={backend})",
-                    ),
-                ]
-            return image
-        return result.to_dict()
+        frame = {key: data[key] for key in _FRAME_KEYS if key in data}
+        content.append(TextContent(type="text", text=json.dumps(frame)))
+        return content
 
     # ------------------------------- param_* -------------------------------
 
-    @mcp.tool()
-    async def param_list(world: str = "default", ctx: Context | None = None) -> dict:
-        """List the simulation parameter names."""
+    @mcp.tool(annotations=_READ)
+    async def param_list(world: str | None = None, ctx: Context | None = None) -> dict:
+        """List the simulation parameter names (stock Gazebo worlds declare none)."""
         return await _with_session_bridge(
             ctx, lambda: _to_dict(_param.param_list(world=world))
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=_READ)
     async def param_get(
-        name: str, world: str = "default", ctx: Context | None = None
+        name: str, world: str | None = None, ctx: Context | None = None
     ) -> dict:
-        """Get a single simulation parameter's value."""
+        """Get one simulation parameter's value."""
         return await _with_session_bridge(
             ctx, lambda: _to_dict(_param.param_get(name=name, world=world))
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=_WRITE)
     async def param_set(
-        name: str, value: Any, world: str = "default", ctx: Context | None = None
+        name: str, value: Any, world: str | None = None, ctx: Context | None = None
     ) -> dict:
-        """Set (or create) a simulation parameter's value."""
+        """Set a simulation parameter. A real Gazebo only changes ones the world already declares.
+        """
         return await _with_session_bridge(
             ctx, lambda: _to_dict(_param.param_set(name=name, value=value, world=world))
         )
+
+    # ------------------------- world control / batch -------------------------
+
+    @mcp.tool(annotations=_WRITE)
+    async def world_pause(world: str | None = None, ctx: Context | None = None) -> dict:
+        """Pause the simulation."""
+        return await _with_session_bridge(
+            ctx, lambda: _to_dict(_world.world_pause(world=world))
+        )
+
+    @mcp.tool(annotations=_WRITE)
+    async def world_resume(world: str | None = None, ctx: Context | None = None) -> dict:
+        """Resume the simulation."""
+        return await _with_session_bridge(
+            ctx, lambda: _to_dict(_world.world_resume(world=world))
+        )
+
+    @mcp.tool(annotations=_DESTRUCTIVE)
+    async def world_reset(
+        models_only: bool = False,
+        confirm_unmanaged: bool = False,
+        world: str | None = None,
+        ctx: Context | None = None,
+    ) -> dict:
+        """Reset the world, keeping it paused or running as it was. Removes models spawned at
+        runtime. models_only keeps the sim clock. A real world that this server did not
+        start returns UNMANAGED_WORLD unless confirm_unmanaged=true: ask the user first.
+        """
+        return await _with_session_bridge(
+            ctx,
+            lambda: _to_dict(
+                _world.world_reset(
+                    models_only=models_only, confirm_unmanaged=confirm_unmanaged, world=world
+                )
+            ),
+        )
+
+    @mcp.tool(
+        annotations=_WRITE,
+        description=(
+            "Step the world, read the model poses once and check expectations against them, "
+            "in one call. Leaves the world paused. models=null reports the first 50 by name. "
+            "include_contacts=true adds the contacts of the step (a few seconds on a real "
+            "Gazebo). " + _observe.EXPECT_GRAMMAR
+        ),
+    )
+    async def world_step_observe(
+        steps: int = 1,
+        models: list[str] | None = None,
+        expect: list[dict] | None = None,
+        include_contacts: bool = False,
+        world: str | None = None,
+        ctx: Context | None = None,
+    ) -> dict:
+        return await _with_session_bridge(
+            ctx,
+            lambda: _to_dict(
+                _observe.world_step_observe(
+                    steps=steps,
+                    models=models,
+                    expect=expect,
+                    include_contacts=include_contacts,
+                    world=world,
+                )
+            ),
+        )
+
+    @mcp.tool(
+        annotations=_DESTRUCTIVE,
+        description=(
+            "Run experiments one after another: reset, set poses, step, check. Leaves the "
+            "world paused. reset_between resets before every run, which removes models "
+            "spawned at runtime. A real world that this server did not start returns "
+            "UNMANAGED_WORLD unless confirm_unmanaged=true: ask the user first. "
+            + _batch.RUNS_GRAMMAR
+        ),
+    )
+    async def world_run_batch(
+        runs: list[dict],
+        reset_between: bool = True,
+        confirm_unmanaged: bool = False,
+        world: str | None = None,
+        ctx: Context | None = None,
+    ) -> dict:
+        return await _with_session_bridge(
+            ctx,
+            lambda: _to_dict(
+                _batch.world_run_batch(
+                    runs=runs,
+                    reset_between=reset_between,
+                    confirm_unmanaged=confirm_unmanaged,
+                    world=world,
+                )
+            ),
+        )
+
+    @mcp.tool(annotations=_READ)
+    async def scene_get_contacts(
+        model: str | None = None, world: str | None = None, ctx: Context | None = None
+    ) -> dict:
+        """Read current contacts, optionally of one model. Contacts are published only while
+        sim time advances, so a paused world returns WORLD_PAUSED: use
+        world_step_observe(include_contacts=true) there. Needs contact sensors. Takes a few
+        seconds on a real Gazebo.
+        """
+        return await _with_session_bridge(
+            ctx, lambda: _to_dict(_scene.scene_get_contacts(model=model, world=world))
+        )
+
+    # ------------------------------- lifecycle -----------------------------
+    if lifecycle_enabled:
+        _register_lifecycle_tools(mcp)
 
     # -------------------------------- sim_* --------------------------------
     # P4 (OPTIONAL, non-default): a thin REP-2018 `simulation_interfaces`
@@ -611,7 +862,7 @@ def build_app() -> FastMCP:
     sim_tools_enabled = os.getenv("GAZEBO_SIM_TOOLS", "0") == "1"
     if sim_tools_enabled:
 
-        @mcp.tool()
+        @mcp.tool(annotations=_WRITE)
         async def sim_spawn(
             name: str,
             sdf: str,
@@ -622,7 +873,7 @@ def build_app() -> FastMCP:
             qy: float = 0.0,
             qz: float = 0.0,
             qw: float = 1.0,
-            world: str = "default",
+            world: str | None = None,
             ctx: Context | None = None,
         ) -> dict:
             """Spawn an entity — REP-2018 shim over ``scene_spawn``."""
@@ -636,55 +887,63 @@ def build_app() -> FastMCP:
                 ),
             )
 
-        @mcp.tool()
+        @mcp.tool(annotations=_DESTRUCTIVE)
         async def sim_delete(
-            name: str, world: str = "default", ctx: Context | None = None
+            name: str, world: str | None = None, ctx: Context | None = None
         ) -> dict:
             """Delete an entity — REP-2018 shim over ``scene_remove``."""
             return await _with_session_bridge(
                 ctx, lambda: _to_dict(_sim.sim_delete(name=name, world=world))
             )
 
-        @mcp.tool()
-        async def sim_reset(world: str = "default", ctx: Context | None = None) -> dict:
-            """Reset the world — REP-2018 shim over the bridge's ``reset_world``."""
+        @mcp.tool(annotations=_DESTRUCTIVE)
+        async def sim_reset(world: str | None = None, ctx: Context | None = None) -> dict:
+            """Reset the world (REP-2018 shim). Removes runtime-spawned models and, unlike
+            world_reset, does not ask before resetting a world this server did not start.
+            """
             return await _with_session_bridge(
                 ctx, lambda: _to_dict(_sim.sim_reset(world=world))
             )
 
-        @mcp.tool()
+        @mcp.tool(annotations=_WRITE)
         async def sim_step(
-            steps: int = 1, world: str = "default", ctx: Context | None = None
+            steps: int = 1, world: str | None = None, ctx: Context | None = None
         ) -> dict:
             """Advance the simulation — REP-2018 shim over ``world_step``."""
             return await _with_session_bridge(
                 ctx, lambda: _to_dict(_sim.sim_step(steps=steps, world=world))
             )
 
-        @mcp.tool()
+        @mcp.tool(annotations=_READ)
         async def sim_get_features(
-            world: str = "default", ctx: Context | None = None
+            world: str | None = None, ctx: Context | None = None
         ) -> dict:
             """Static REP-2018 ``simulation_interfaces`` capability report."""
             return await _with_session_bridge(
                 ctx, lambda: _to_dict(_sim.sim_get_features(world=world))
             )
 
-    # P3 unification: mount the curated legacy tools as native FastMCP tools on
-    # this same app (lists AND calls). Honors GAZEBO_LEGACY_TOOLS for the
-    # deprecated-8 exclusion; lean tools above win on any name collision.
+    # Python < 3.13 keeps the docstring indentation; the client would pay for it.
+    for registered in mcp._tool_manager.list_tools():
+        registered.description = inspect.cleandoc(registered.description).strip()
+
+    # The 69 legacy tools, only with GAZEBO_LEGACY_TOOLS=1.
     legacy_count = register_legacy_tools(mcp)
 
     # P3 resources: expose gz://sensor/{name} (latest cached sample) + the
     # notify-then-poll subscribe/updated(bare ping)/read wiring.
     register_sensor_resources(mcp)
 
+    lean_count = len(LEAN_TOOL_NAMES)
+    if not lifecycle_enabled:
+        lean_count -= len(LIFECYCLE_TOOL_NAMES)
     sim_count = 5 if sim_tools_enabled else 0
     _logger.info(
-        "Unified FastMCP app built (lean + legacy)",
-        lean_count=19,
+        "FastMCP app built (legacy tools need GAZEBO_LEGACY_TOOLS=1)",
+        transport=transport,
+        lean_count=lean_count,
         sim_count=sim_count,
         legacy_count=legacy_count,
-        total=19 + sim_count + legacy_count,
+        total=lean_count + sim_count + legacy_count,
     )
     return mcp

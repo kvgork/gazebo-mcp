@@ -2,9 +2,10 @@
 FastMCP Gazebo MCP server entry point (P0-B + P3).
 
 Provides the ``main()`` referenced by the ``gazebo-mcp-fastmcp`` console script.
-Runs the unified FastMCP app (``gazebo_mcp.server.app``) serving the 19 lean
-``world_*`` / ``scene_*`` / ``sensor_*`` / ... tools **plus** the curated legacy
-tools (P3 unification) and the ``gz://sensor/{name}`` resources.
+Runs the FastMCP app (``gazebo_mcp.server.app``) with its lean tools and the
+``gz://sensor/{name}`` resources: 30 tools over stdio, 25 over HTTP unless
+``GAZEBO_MCP_ALLOW_LIFECYCLE=1``. ``GAZEBO_LEGACY_TOOLS=1`` adds the legacy
+tools.
 
 Transports (P3)
 ---------------
@@ -35,7 +36,7 @@ def _build_parser() -> argparse.ArgumentParser:
     """Build the CLI parser. ``--stdio`` is the default transport."""
     parser = argparse.ArgumentParser(
         prog="gazebo-mcp-server",
-        description="Unified FastMCP Gazebo MCP server (lean + legacy tools + resources).",
+        description="FastMCP Gazebo MCP server.",
     )
     transport = parser.add_mutually_exclusive_group()
     transport.add_argument(
@@ -75,7 +76,7 @@ def main(argv=None):
     # ``gazebo_mcp.server`` ships inside this package, so no path fixup is needed.
     from gazebo_mcp.server.app import build_app
 
-    mcp = build_app()
+    mcp = build_app(transport=args.transport)
 
     if args.transport == "http":
         # Apply host/port to FastMCP settings (read by run_streamable_http_async
@@ -92,7 +93,8 @@ def main(argv=None):
         base_warning = (
             f"Streamable-HTTP serves {tool_count} tools (incl. actuation) with NO "
             f"authentication; bound to {bind}. Do not expose beyond localhost "
-            f"without a proxy/auth."
+            f"without a proxy/auth. Lifecycle tools (start/stop/save/replay a world) "
+            f"are off unless GAZEBO_MCP_ALLOW_LIFECYCLE=1."
         )
         if args.host not in ("127.0.0.1", "localhost", "::1"):
             _logger.warning(

@@ -25,6 +25,7 @@ import anyio
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session as client_session
 
+from gazebo_mcp.bridge.config import GazeboConfig
 from gazebo_mcp.server.app import build_app
 
 CUBE_SDF = "<sdf version='1.7'/>"
@@ -114,7 +115,7 @@ def test_p4_sim_get_features():
             # wired into default backend-selection.
             assert "available" in data["real_adapter"]
             assert "SimInterfacesAdapter" in data["real_adapter"]
-            assert data["world"] == "default"
+            assert data["world"] == GazeboConfig.from_environment().world_name
 
     anyio.run(_run)
 
@@ -191,6 +192,6 @@ def test_p4_sim_reset():
         async with client_session(mcp._mcp_server) as client:
             result = _payload(await client.call_tool("sim_reset", {}))
             assert result["success"] is True, result
-            assert result["data"]["world"] == "default"
+            assert result["data"]["world"] == GazeboConfig.from_environment().world_name
 
     anyio.run(_run)

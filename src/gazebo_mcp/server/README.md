@@ -17,7 +17,7 @@ This MCP server exposes Gazebo control capabilities to Claude and other AI assis
 - ✅ **Progressive Disclosure**: Summary by default, details on request
 - ✅ **Agent-Friendly**: Clear errors with actionable suggestions
 - ✅ **ROS2 Integration**: Full ROS2 Humble/Jazzy support
-- ✅ **Mock Fallback**: Graceful degradation when Gazebo unavailable
+- ✅ **Explicit mock**: simulated data only with `GAZEBO_BACKEND=mock`
 
 ## Architecture
 
@@ -39,7 +39,7 @@ mcp/
 - **MCP Protocol**: JSON-RPC 2.0 over stdio
 - **ResultFilter**: Local data filtering for token efficiency
 - **Lazy Initialization**: On-demand ROS2 connection
-- **Graceful Fallback**: Mock data when Gazebo unavailable
+- **Honest failures**: a structured error when Gazebo is unavailable
 
 ## Installation
 
@@ -66,135 +66,44 @@ mcp/
 
 ### Running the Server
 
-#### Standalone Mode (for testing):
-
 ```bash
-# Source ROS2 and package:
-source /opt/ros/humble/setup.bash
-source install/setup.bash
-
-# Run server:
-python -m mcp.server.server
+gazebo-mcp-server            # stdio (default), what an MCP client spawns
+gazebo-mcp-server --http     # Streamable HTTP on 127.0.0.1:8931, no authentication
 ```
 
-The server will start in stdio mode, reading JSON-RPC messages from stdin and writing responses to stdout.
+Set `GAZEBO_BACKEND=mock` to run without ROS2 or Gazebo.
 
-#### With Claude Desktop:
+## Tool Surface
 
-Add to your `claude_desktop_config.json`:
+The server offers 30 lean tools by default over stdio (`gazebo-mcp-server`), and
+25 over HTTP (`--http`).
 
-```json
-{
-  "mcpServers": {
-    "gazebo": {
-      "command": "python",
-      "args": [
-        "-m",
-        "mcp.server.server"
-      ],
-      "cwd": "<path_to_gazebo_mcp_package>",
-      "env": {
-        "PYTHONPATH": "<path_to_gazebo_mcp_package>/src",
-        "ROS_DOMAIN_ID": "0"
-      }
-    }
-  }
-}
-```
+| Transport | Default | `GAZEBO_MCP_ALLOW_LIFECYCLE=1` | plus `GAZEBO_LEGACY_TOOLS=1` | plus `GAZEBO_SIM_TOOLS=1` |
+|-----------|---------|--------------------------------|------------------------------|---------------------------|
+| stdio     | 30      | 30 (always has lifecycle)      | 99                           | +5                        |
+| `--http`  | 25      | 30                             | 94 (99 with lifecycle)       | +5                        |
 
-**Important**: Ensure ROS2 is sourced in the shell that launches Claude Desktop:
+| Group    | Tools |
+|----------|-------|
+| world    | `world_step`, `world_step_observe`, `world_run_batch`, `world_pause`, `world_resume`, `world_reset`, `world_get_stats`, `world_set_physics`, `world_seed` |
+| scene    | `scene_spawn`, `scene_get_state`, `scene_set_state`, `scene_remove`, `scene_list_models`, `scene_get_contacts` |
+| actuate  | `actuate_wrench`, `actuate_clear_wrench`, `actuate_joint`, `actuate_joint_trajectory` |
+| sensor   | `sensor_list`, `sensor_snapshot`, `sensor_camera_image` |
+| param    | `param_list`, `param_get`, `param_set` |
+| lifecycle | `world_start`, `world_stop`, `world_save`, `world_validate`, `world_replay` |
 
-```bash
-# In ~/.bashrc or launch script:
-source /opt/ros/humble/setup.bash
-source <path_to_gazebo_mcp_package>/install/setup.bash
+The lifecycle tools start processes and write files. The HTTP transport has no
+authentication, so it leaves them out unless `GAZEBO_MCP_ALLOW_LIFECYCLE=1`.
 
-# Then launch Claude Desktop
-```
+`GAZEBO_LEGACY_TOOLS=1` adds the 69 `gazebo_*` tools. Those whose description
+starts with `MOCK-ONLY` return `NOT_IMPLEMENTED` on a real backend.
 
-## Available Tools
-
-### Model Management (5 tools)
-
-**gazebo_list_models**
-- List all models in simulation
-- ResultFilter pattern for token efficiency
-- Optional `response_format="summary"` for counts only
-
-**gazebo_spawn_model**
-- Spawn model from URDF/SDF file or XML string
-- Set initial pose (position + orientation)
-- Specify reference frame
-
-**gazebo_delete_model**
-- Remove model from simulation
-
-**gazebo_get_model_state**
-- Query model pose and velocity
-- Specify reference frame
-
-**gazebo_set_model_state**
-- Update model pose and/or velocity
-- Useful for teleportation, initialization
-
-### Sensor Tools (3 tools)
-
-**gazebo_list_sensors**
-- List all sensors in simulation
-- Filter by model name or sensor type
-- Supports: camera, lidar, IMU, GPS, contact, force/torque, etc.
-
-**gazebo_get_sensor_data**
-- Get latest sensor reading
-- Returns type-specific data (images, ranges, orientation, etc.)
-
-**gazebo_subscribe_sensor_stream**
-- Subscribe to sensor topic and cache data
-- Use with get_sensor_data() for latest cached value
-
-### World Tools (4 tools)
-
-**gazebo_load_world**
-- Validate world SDF file
-- Provides loading instructions (requires Gazebo restart)
-
-**gazebo_save_world**
-- Provides instructions for saving current world state
-
-**gazebo_get_world_properties**
-- Query physics settings, gravity, scene properties
-- Returns complete world configuration
-
-**gazebo_set_world_property**
-- Provides instructions for updating world properties
-- Supports: gravity, physics_update_rate, max_step_size, real_time_factor
-
-### Simulation Tools (6 tools)
-
-**gazebo_pause_simulation**
-- Pause physics simulation
-- Keeps visualization running
-
-**gazebo_unpause_simulation**
-- Resume physics simulation
-
-**gazebo_reset_simulation**
-- Reset to initial state
-- Resets poses, time, physics
-
-**gazebo_set_simulation_speed**
-- Set speed multiplier (0.5 = half speed, 2.0 = double speed)
-- Provides instructions (full implementation pending)
-
-**gazebo_get_simulation_time**
-- Get simulation time, real time, iterations
-- Monitor simulation progress
-
-**gazebo_get_simulation_status**
-- Complete simulation health check
-- Running, paused, time, connection status
+`world_reset` and `world_run_batch` ask for `confirm_unmanaged=true` before they
+reset a real world this server did not start.
 
 ## Usage Examples
+
+These use the legacy tools (`GAZEBO_LEGACY_TOOLS=1`).
 
 ### Example 1: List and Spawn Models
 
@@ -393,14 +302,9 @@ ros2 daemon start
 
 ### Gazebo not available
 
-**Behavior**: Tools return mock data with `"note": "Mock mode - Gazebo not available"`
-
-**Solution**: This is expected when Gazebo is not running. Start Gazebo:
-```bash
-ros2 launch gazebo_ros gazebo.launch.py
-```
-
-The server gracefully falls back to mock data for development/testing.
+Lean tools return a structured error (for example `GAZEBO_NOT_RUNNING` or
+`ROS2_NOT_CONNECTED`). Mock data is served only with `GAZEBO_BACKEND=mock`.
+Start a world with `world_start`, or start Gazebo yourself.
 
 ### Performance issues
 
@@ -434,15 +338,16 @@ filtered = ResultFilter.search(all_models, "keyword", ["name"])
 
 ## Security
 
-**Sandboxing:**
-- Server runs with project-only filesystem access
+**What the server can do:**
+- The lifecycle tools start Gazebo processes and write world and recording files
+  with the server user's permissions; there is no path restriction
+- The HTTP transport has no authentication: keep it on loopback
 - ROS2 domain isolation (set `ROS_DOMAIN_ID`)
-- No shell command execution from tools
 
 **Best Practices:**
 1. Run server with minimal privileges
 2. Use dedicated ROS2 domain for MCP operations
-3. Validate all file paths (already implemented)
+3. Review the file paths an agent asks to write
 4. Monitor server logs for suspicious activity
 
 ## References
