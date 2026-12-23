@@ -188,12 +188,12 @@ headless EGL). "code" = read in the tree at `d0d1f93`. "fixture" = real gz outpu
    `run_in_executor`; polling uses `asyncio.sleep`.
    **Observation rule (stated once, applied everywhere):** sensor topics publish only while sim time advances.
    A sensor read on a paused world returns `WORLD_PAUSED` and names the stepping alternative. Reads that
-   belong to a step are subscribe-then-step: start the one-shot subscribers, wait `SUBSCRIBE_SETTLE_S = 0.5`,
-   issue the step, wait for it to complete, collect. On a running world, silence on a contact topic for the
+   belong to a step are pause, subscribe, step, collect: subscribers stream to a file, the LAST message is used,
+   and a message not stamped after the baseline is discarded (a paused camera delivers one stale frame). On a running world, silence on a contact topic for the
    read window counts as zero contacts only if iterations advanced across the window.
 8. **A step is finished or it is an error.** `step` pauses a running world first, reads the baseline, sends
-   `multi_step`, and polls until `iterations >= baseline + steps` with deadline
-   `max(2.0, steps * step_size * 2 + 2.0)` seconds. Expiry raises `StepIncompleteError` (`STEP_INCOMPLETE`,
+   `multi_step`, and polls until `iterations >= baseline + steps`. It fails when iterations stop advancing for
+   3 s or an overall cap of `max(30, steps * 0.02)` s passes. That raises `StepIncompleteError` (`STEP_INCOMPLETE`,
    with the iterations reached); it never returns success. Every observation payload carries
    `observed_at_iterations`.
 9. **Poses come from one snapshot.** `gz_cli.pose_snapshot(world)` reads one `Pose_V` message and returns
@@ -206,8 +206,8 @@ headless EGL). "code" = read in the tree at `d0d1f93`. "fixture" = real gz outpu
     `python -m gazebo_mcp.bridge.gz_supervisor`, in its own session. The manager holds the write end of the
     supervisor's stdin pipe. The supervisor starts the command as its child (stdin `DEVNULL`) and, on stdin
     EOF (server gone for any reason, SIGKILL included), on SIGTERM, or when asked to stop, signals its process
-    group with SIGINT, then SIGTERM, then SIGKILL. `stop()` closes the pipe and waits. `app_lifespan` also
-    stops the managed world on shutdown. No `atexit`, no `PR_SET_PDEATHSIG`, no signal handlers in the server.
+    group with SIGINT, then SIGTERM, then SIGKILL. `stop()` closes the pipe and waits. `app_lifespan` does not
+    stop it (it runs once per session). No `atexit`, no `PR_SET_PDEATHSIG`, no signal handlers in the server.
     `world_start` refuses when the world name is already live in the partition. One managed world at a time.
 12. **Destructive tools ask before touching a world this server did not start.** `world_reset` and
     `world_run_batch` return `UNMANAGED_WORLD` unless `confirm_unmanaged=true`; the mock backend is exempt (D2).
@@ -920,6 +920,11 @@ Depends on U5A and U5B. Runs in parallel with U6B.
 
 Steps:
 
+0. `tests/unit/test_bridge_adapter_contract.py` first (`importorskip("geometry_msgs")`): a real
+   `GazeboBridgeNode` over `ModernGazeboAdapter(node=None)` with `gz_cli` patched to the fixtures; call all nine
+   async passthroughs of 3.4 and check the payload keys; compare `inspect.signature` of the shared methods of the
+   Mock and Modern adapters. A mismatch is a wave-3 defect: fix it in place and report it. **Every bridge call in
+   this unit passes `world=world`** (the resolved world); a spy test asserts it for each lean tool.
 1. `tools/world.py`, `scene.py`, `sensor.py`, `param.py`, `actuate.py`, `sim.py`: every
    `world: str = "default"` becomes `world: str | None = None` with `world = resolve_world(world)` first in
    the `try`. Every `except Exception` returns `fail(e, <the module's existing default code>)`. Sync bridge
@@ -934,21 +939,22 @@ Steps:
    and `world_reset`: `if not confirm_unmanaged and not is_managed_world(world)` -> `UNMANAGED_WORLD` with the
    suggestion to pass `confirm_unmanaged=true`; read `paused`; `bridge.reset`; read stats. Docstring: "also
    removes models spawned at runtime".
-3. `tools/scene.py`: `scene_get_contacts`: `bridge.get_contacts`; `LookupError` -> `NO_CONTACT_SENSORS` with
+3. `tools/scene.py`: `scene_get_contacts`: `bridge.get_contacts`; `NoContactSensorsError` -> `NO_CONTACT_SENSORS` with
    the two requirements as suggestions; cap at 100 contacts, set `truncated`; pass through
-   `mock`/`approximation`.
+   `mock`, `approximation`, `contacts_sim_time`, `last_contact_sim_time` and `topics_truncated`.
 4. `tools/sensor.py`: `sensor_camera_image` gains `step` (negative -> `INVALID_ARGUMENT`) and passes it to the
    bridge; `GazeboTimeoutError` with `step > 0` -> `NO_FRAME_CAPTURED` ("no frame within <step> steps; pass a
    larger step"); other typed errors through `fail`. Keep the existing size checks.
 5. `tools/observe.py`: `EXPECT_GRAMMAR` (one string constant with the item grammar and one example),
    `validate_expect(expect)` (raises `ValueError` naming the bad index and repeating the grammar),
    `evaluate_checks(states, expect)`, and `world_step_observe`: validate; then
-   `bridge.step_with_contacts(steps)` when `include_contacts` else `bridge.step(steps)`; then **one**
-   `bridge.get_entity_states()` call; select models (given list, else first 50 names sorted, `truncated`);
+   `bridge.step_with_contacts(steps, world=world)` when `include_contacts` else `bridge.step(steps,
+   world=world)`; then **one** `bridge.get_entity_states(world=world)` call; select models (given list, else first 50 names sorted, `truncated`);
    names not in the snapshot go to `missing` and fail every non-`exists` check with `actual: None`; `near` is
    `abs(actual - value) <= tol`. With `include_contacts`: `contact_topics`; empty topics ->
    `contacts: [], contacts_error: "NO_CONTACT_SENSORS"`; `NotImplementedError` -> `contacts_error:
-   "NOT_IMPLEMENTED"`; contacts capped at 100. `observed_at_iterations` from the step result.
+   "NOT_IMPLEMENTED"`; contacts capped at 100, with `contacts_sim_time` and
+   `topics_truncated` passed through. `observed_at_iterations` from the step result (`.get`, may be `None`).
 6. `tools/batch.py`: `RUNS_GRAMMAR`, `validate_runs(runs)`, `world_run_batch`: validate (more than 50 ->
    `INVALID_RUNS`); the `UNMANAGED_WORLD` check as in step 2; `bridge.pause`; for each run: when
    `reset_between`, `bridge.reset(models_only=False)` (the world stays paused because reset preserves the
@@ -1052,8 +1058,9 @@ Steps:
      `world_run_batch` expose `confirm_unmanaged`; `sensor_camera_image` exposes `step`.
    - Register the 11 new tools with `@mcp.tool(annotations=ToolAnnotations(...))` using the R/W/D hints of
      3.1 (`readOnlyHint=True` for R; `destructiveHint=True` for D; `readOnlyHint=False,
-     destructiveHint=False` for W). The five lifecycle tools are registered **without**
-     `_with_session_bridge`.
+     destructiveHint=False` for W). The five lifecycle tools go through
+     `_with_session_bridge` **only when `backend_is_mock()`** (mock worlds live on the session's own bridge); on a
+     real backend they run without it, because they must work with no bridge.
    - Docstrings (they are the tool descriptions): `world_step_observe` includes `EXPECT_GRAMMAR` with its
      example; `world_run_batch` includes `RUNS_GRAMMAR` with its example; `world_reset` and `world_run_batch`
      say that a reset removes runtime-spawned models and state the `confirm_unmanaged` rule;
@@ -1061,8 +1068,9 @@ Steps:
      `world_start` says it needs `gz` on `PATH` and reports `missing_systems`; `world_replay` says the replay
      world is named `default`; `actuate_*` say they need the user's own ROS bridge for wrench/joint topics.
    - Export `LEAN_TOOL_NAMES` (30) and `LIFECYCLE_TOOL_NAMES` (5).
-   - `app_lifespan` `finally`: after closing sessions call `gz_process.reset_process_manager()` in
-     `asyncio.to_thread` (best effort, logged on failure).
+   - `app_lifespan` does **not** stop the managed world: the SDK enters the lifespan once per session, so a
+     closing HTTP session would kill the world of the others. The supervisor stops Gazebo when the server
+     process ends, for any reason.
    - Module/`build_app` docstrings and the final log line: lean count, transport, legacy opt-in.
 2. `server/legacy_mount.py`: `register_legacy_tools` returns 0 without building the registry unless
    `os.getenv("GAZEBO_LEGACY_TOOLS") == "1"`; remove the `exclude_deprecated` branch and
@@ -1093,7 +1101,10 @@ Steps:
      `GAZEBO_NOT_RUNNING`, never a mock payload;
    - HTTP, two sessions on mock (pattern of `test_p3_http.py:187-226`, with lifecycle allowed): session A
      `world_start` on an SDF named `wa`; session B's `world_get_stats` (no `world`) still reports the
-     configured world; A's `world_stop` does not change B.
+     configured world; A's `world_stop` does not change B. A's own
+     `world_get_stats` reports `wa` and A's `scene_list_models` lists the SDF's models; B's does not;
+   - the managed world outlives a session: with a fake process manager, `GAZEBO_BACKEND=modern` and two
+     sequential client sessions on one app, closing the first does not call `stop`.
 6. Update the surface-pinning tests:
    - `tests/integration/test_p3_http.py`: build with `build_app("http")`; `EXPECTED_TOOL_COUNT = 25`; fix the
      comment and docstring; `test_p3_http_legacy_tool_isolation` sets `GAZEBO_LEGACY_TOOLS=1`; add
@@ -1147,7 +1158,7 @@ Steps:
    mock result (`world_get_stats`, `sensor_camera_image`, `scene_get_contacts` on a running mock world,
    `world_start`).
 4. `tests/integration/test_v040_live_honesty.py` (`gazebo`; nothing is started; `GAZEBO_WORLD_NAME=v040`):
-   through the MCP client `world_get_stats`, `scene_list_models`, `sensor_list`, `param_list`,
+   through the MCP client `world_get_stats`, `scene_list_models`, `scene_get_state`, `sensor_list`, `param_list`,
    `sensor_camera_image` (topic `/camera`), `scene_get_contacts` and `actuate_wrench` each return
    `success false` with `error_code == "GAZEBO_NOT_RUNNING"`; with `GAZEBO_LEGACY_TOOLS=1`,
    `gazebo_get_simulation_status` returns `gazebo_connected false` and `gazebo_get_nav_status` returns
@@ -1161,6 +1172,10 @@ Steps:
      with one topic; `scene_get_contacts(model="camera")` -> `NO_CONTACT_SENSORS`;
      `sensor_camera_image("/camera", "320x240")` satisfies `is_real_frame` with IHDR 320x240, and `160x120`
      gives 160x120;
+   - still running: `sensor_camera_image(step=150)` and, after `world_resume`, `world_step_observe(steps=1,
+     include_contacts=true)`: `frame_sim_time` and `contacts_sim_time` are greater than the `sim_time` read just
+     before the call and not greater than the one read after it; then `world_resume`;
+   - `scene_spawn` returns `ROS_BRIDGE_UNAVAILABLE` (this world has no bridge), not success and not a generic code;
    - `world_pause`: `paused true`; two stats reads `PAUSE_SETTLE_S` apart have equal `iterations`;
    - paused world: `scene_get_contacts` -> `WORLD_PAUSED`; `sensor_camera_image(step=0)` -> `WORLD_PAUSED`;
      `sensor_camera_image(step=150)` returns a real frame and iterations advanced by exactly 150;
@@ -1187,7 +1202,8 @@ Steps:
    now non-empty `record_path` -> `RECORD_PATH_NOT_EMPTY`; `world_replay` of the recording -> world
    `default`, `wait_until` `world_get_stats` succeeds once (report whether stats stay readable after the log
    ends); `world_stop`; `world_stop` again -> `NO_MANAGED_WORLD`. Finally assert every pid from the payloads
-   is gone.
+   is gone. Also: the world started by `world_start` in one client session is still running and usable from a
+   second client session opened after the first one closed.
 7. Supervisor on the real thing (in the lifecycle file): start a world through a driver subprocess as in U3's
    parent-death test but with the real `gz` command, SIGKILL the driver, assert no `/world/v040/stats` topic
    remains in that partition within 15 s.
@@ -1446,6 +1462,7 @@ execution_shape:
         - src/gazebo_mcp/tools/observe.py
         - src/gazebo_mcp/tools/batch.py
         - tests/integration/test_v040_tools_mock.py
+        - tests/unit/test_bridge_adapter_contract.py
         - tests/integration/test_p4_sim.py
         - tests/unit/test_lean_tools.py
         - tests/unit/test_actuate_tools.py
