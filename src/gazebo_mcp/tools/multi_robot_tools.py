@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.tools._honesty import mock_only
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboMCPError
 from gazebo_mcp.utils.logger import get_logger
@@ -125,6 +126,7 @@ def _compute_formation_poses(
     return poses
 
 
+@mock_only("multi-robot control is not integrated; no robot is spawned, queried or commanded")
 def spawn_robot_fleet(
     robot_type: str,
     count: int,
@@ -279,6 +281,7 @@ def _mock_robot_status(name: str, index: int) -> dict[str, Any]:
     }
 
 
+@mock_only("multi-robot control is not integrated; no robot is spawned, queried or commanded")
 def get_fleet_status(
     fleet_id: str = None,
     response_format: str = "concise",
@@ -385,6 +388,7 @@ def _pick_fleet_id(fleet_id: str) -> str | None:
     return None
 
 
+@mock_only("multi-robot control is not integrated; no robot is spawned, queried or commanded")
 def send_fleet_command(
     command: str,
     fleet_id: str = None,
@@ -481,6 +485,7 @@ def send_fleet_command(
         )
 
 
+@mock_only("multi-robot control is not integrated; no robot is spawned, queried or commanded")
 def apply_swarm_behavior(
     behavior: str,
     fleet_id: str = None,
@@ -572,6 +577,7 @@ def apply_swarm_behavior(
         )
 
 
+@mock_only("multi-robot control is not integrated; no robot is spawned, queried or commanded")
 def visualize_robot_network(
     fleet_id: str = None,
     show: list = None,
@@ -699,6 +705,7 @@ def visualize_robot_network(
         )
 
 
+@mock_only("multi-robot control is not integrated; no robot is spawned, queried or commanded")
 def enable_multi_robot_collision_avoidance(
     fleet_id: str = None,
     method: str = "velocity_obstacles",

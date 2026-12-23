@@ -25,6 +25,7 @@ def spawn_model_wrapper(
     size: dict = None,
     color: dict = None,
     static: bool = True,
+    world: str | None = None,
 ) -> OperationResult:
     """Wrapper for spawn_model that converts MCP parameters to function parameters."""
     x, y, z = 0.0, 0.0, 0.0
@@ -67,7 +68,7 @@ def spawn_model_wrapper(
         roll=roll,
         pitch=pitch,
         yaw=yaw,
-        world="default",
+        world=world,
         geometry=geometry,
         size=size_tuple,
         color=color_tuple,
@@ -75,19 +76,19 @@ def spawn_model_wrapper(
     )
 
 
-def delete_model_wrapper(model_name: str) -> OperationResult:
+def delete_model_wrapper(model_name: str, world: str | None = None) -> OperationResult:
     """Wrapper for delete_model."""
-    return model_management.delete_model(model_name=model_name, world="default")
+    return model_management.delete_model(model_name=model_name, world=world)
 
 
 def get_model_state_wrapper(
-    model_name: str, response_format: str = "concise"
+    model_name: str, response_format: str = "concise", world: str | None = None
 ) -> OperationResult:
     """Wrapper for get_model_state."""
     return model_management.get_model_state(
         model_name=model_name,
         response_format=response_format,
-        world="default",
+        world=world,
     )
 
 
@@ -96,6 +97,7 @@ def set_model_state_wrapper(
     pose: dict = None,
     twist: dict = None,
     reference_frame: str = "world",
+    world: str | None = None,
 ) -> OperationResult:
     """Wrapper for set_model_state."""
     return model_management.set_model_state(
@@ -103,13 +105,15 @@ def set_model_state_wrapper(
         pose=pose,
         twist=twist,
         reference_frame=reference_frame,
-        world="default",
+        world=world,
     )
 
 
-def list_models_wrapper(response_format: str = "filtered") -> OperationResult:
+def list_models_wrapper(
+    response_format: str = "filtered", world: str | None = None
+) -> OperationResult:
     """Wrapper for list_models."""
-    return model_management.list_models(response_format=response_format, world="default")
+    return model_management.list_models(response_format=response_format, world=world)
 
 
 def get_tools() -> list[MCPTool]:

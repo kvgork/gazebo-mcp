@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.tools._honesty import mock_only
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboMCPError
 from gazebo_mcp.utils.logger import get_logger
@@ -85,6 +86,7 @@ The MCP server will automatically reconnect when Gazebo is ready.
         return OperationResult(success=False, error=f"Failed to load world: {e}", error_code="WORLD_LOAD_ERROR")
 
 
+@mock_only("the world is not saved; use world_save")
 def save_world(output_path: str) -> OperationResult:
     """
     Save current Gazebo world state to SDF file.
@@ -158,6 +160,7 @@ Note: World saving via MCP will be implemented in a future update.
         return OperationResult(success=False, error=f"Failed to save world: {e}", error_code="WORLD_SAVE_ERROR")
 
 
+@mock_only("properties are hardcoded; use world_get_stats")
 def get_world_properties() -> OperationResult:
     """
     Get Gazebo world properties (physics settings, gravity, etc.).
@@ -194,6 +197,7 @@ def get_world_properties() -> OperationResult:
         )
 
 
+@mock_only("the property is not changed; edit the world SDF")
 def set_world_property(property_name: str, value: Any) -> OperationResult:
     """
     Set a Gazebo world property.
@@ -262,6 +266,7 @@ Note: Some properties can only be set before Gazebo starts.
 # Helper functions:
 
 
+@mock_only("gravity is not changed; set <gravity> in the world SDF")
 def set_gravity(
     x: float = 0.0,
     y: float = 0.0,

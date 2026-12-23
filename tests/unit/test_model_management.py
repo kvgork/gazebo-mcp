@@ -9,12 +9,15 @@ Tests all 5 model management functions:
 - set_model_state
 """
 
+import inspect
 from unittest.mock import Mock, patch
 
 import pytest
 
 # Add src to path:
+from gazebo_mcp.server.registry import build_registry
 from gazebo_mcp.tools import _bridge_helper, model_management
+from gazebo_mcp.tools._bridge_helper import get_bridge
 from gazebo_mcp.utils.exceptions import (
     GazeboMCPError,
     ModelNotFoundError,
@@ -693,7 +696,7 @@ class TestApplyForce:
             force=(10.0, 0.0, 0.0),
             torque=(0.0, 0.0, 2.0),
             duration=0.5,
-            world="default",
+            world=None,
         )
 
     def test_apply_force_real_mode_failure(self):
@@ -720,3 +723,92 @@ class TestApplyForce:
 
         assert result.success is False
         assert result.error_code == "APPLY_FORCE_ERROR"
+
+
+@pytest.mark.parametrize(
+    ("bridge_method", "call", "error_code"),
+    [
+        ("spawn_entity", lambda m: m.spawn_model("box_1"), "SPAWN_FAILED"),
+        ("spawn_entity", lambda m: m.spawn_sdf("box_1", "<sdf/>"), "SPAWN_SDF_FAILED"),
+        ("delete_entity", lambda m: m.delete_model("box_1"), "DELETE_FAILED"),
+        (
+            "set_entity_state",
+            lambda m: m.set_model_state("box_1", pose={"position": {"x": 0, "y": 0, "z": 0}}),
+            "SET_STATE_FAILED",
+        ),
+        ("apply_wrench", lambda m: m.apply_force("box_1", force={"x": 1.0}), "APPLY_WRENCH_FAILED"),
+    ],
+)
+def test_bridge_returning_false_is_a_failure(bridge_method, call, error_code):
+    """A False from the bridge yields a failed result, never None."""
+    mock_bridge = Mock()
+    mock_bridge.world = "default"
+    getattr(mock_bridge, bridge_method).return_value = False
+
+    with patch.object(model_management, "use_real_gazebo", return_value=True):
+        with patch.object(model_management, "get_bridge", return_value=mock_bridge):
+            result = call(model_management)
+
+    assert result is not None
+    assert result.success is False
+    assert result.error_code == error_code
+
+
+# Legacy tool name -> (arguments, adapter method that receives the world)
+_REGISTRY_CALLS = [
+    ("gazebo_spawn_model", {"model_name": "box_1"}, "spawn_entity"),
+    ("gazebo_spawn_sdf", {"entity_name": "box_2", "sdf_xml": "<sdf/>"}, "spawn_entity"),
+    ("gazebo_list_models", {}, "list_entities"),
+    ("gazebo_get_model_state", {"model_name": "box_1"}, "get_entity_state"),
+    (
+        "gazebo_set_model_state",
+        {"model_name": "box_1", "pose": {"position": {"x": 1, "y": 0, "z": 0}}},
+        "set_entity_state",
+    ),
+    ("gazebo_apply_force", {"model_name": "box_1", "force": {"x": 1.0}}, "apply_wrench"),
+    ("gazebo_delete_model", {"model_name": "box_1"}, "delete_entity"),
+]
+
+
+@pytest.mark.parametrize(("tool", "arguments", "adapter_method"), _REGISTRY_CALLS)
+@pytest.mark.parametrize("explicit", [None, "depot"])
+def test_registry_handler_world(monkeypatch, tool, arguments, adapter_method, explicit):
+    """An omitted world means the configured world; an explicit one is passed through."""
+    monkeypatch.setenv("GAZEBO_WORLD_NAME", "warehouse")
+    adapter = get_bridge().adapter
+
+    async def no_op_wrench(name, force, torque, duration, world):
+        return True
+
+    if not hasattr(adapter, "apply_wrench"):
+        monkeypatch.setattr(adapter, "apply_wrench", no_op_wrench, raising=False)
+    method = getattr(adapter, adapter_method)
+    worlds = []
+
+    def spy(*args, **kwargs):
+        worlds.append(inspect.signature(method).bind(*args, **kwargs).arguments.get("world"))
+        return method(*args, **kwargs)
+
+    monkeypatch.setattr(adapter, adapter_method, spy)
+    _, handlers = build_registry()
+
+    handlers[tool](**arguments, **({"world": explicit} if explicit else {}))
+
+    assert worlds
+    assert set(worlds) == {explicit or "warehouse"}
+
+
+def test_registry_schemas_do_not_advertise_a_literal_default_world():
+    tools, _ = build_registry()
+    names = {name for name, _, _ in _REGISTRY_CALLS}
+    for tool in tools:
+        if tool.name in names:
+            world = tool.inputSchema["properties"].get("world", {})
+            assert world.get("default") != "default", tool.name
+
+
+@pytest.mark.parametrize("response_format", ["summary", "concise", "filtered", "detailed"])
+def test_list_models_says_type_and_complexity_are_guessed(response_format):
+    result = model_management.list_models(response_format=response_format)
+    assert result.success
+    assert "guessed from the model name" in result.data["guessed_fields"]

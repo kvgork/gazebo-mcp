@@ -11,6 +11,7 @@ import math
 from datetime import datetime, timezone
 
 from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.tools._honesty import mock_only
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboMCPError
 from gazebo_mcp.utils.logger import get_logger
@@ -61,6 +62,7 @@ def _coerce_response_format(response_format: str) -> str:
     return response_format
 
 
+@mock_only("Nav2 is not integrated; no goal, map, path or status is real")
 def initialize_nav2(
     robot: str = None,
     params: dict = None,
@@ -143,6 +145,7 @@ def initialize_nav2(
         )
 
 
+@mock_only("Nav2 is not integrated; no goal, map, path or status is real")
 def send_nav_goal(
     x: float,
     y: float,
@@ -241,6 +244,7 @@ def send_nav_goal(
         )
 
 
+@mock_only("Nav2 is not integrated; no goal, map, path or status is real")
 def cancel_nav_goal(
     goal_id: str = None,
     response_format: str = "concise",
@@ -306,6 +310,7 @@ def cancel_nav_goal(
         )
 
 
+@mock_only("Nav2 is not integrated; no goal, map, path or status is real")
 def get_nav_status(response_format: str = "concise") -> OperationResult:
     """
     Get the current navigation status.
@@ -373,6 +378,7 @@ def get_nav_status(response_format: str = "concise") -> OperationResult:
         )
 
 
+@mock_only("Nav2 is not integrated; no goal, map, path or status is real")
 def plan_path(
     start: dict,
     goal: dict,
@@ -497,6 +503,7 @@ def plan_path(
         )
 
 
+@mock_only("Nav2 is not integrated; no goal, map, path or status is real")
 def visualize_path(
     path_id: str = None,
     response_format: str = "concise",
@@ -597,6 +604,7 @@ def visualize_path(
         )
 
 
+@mock_only("Nav2 is not integrated; no goal, map, path or status is real")
 def create_occupancy_map(
     resolution: float = 0.05,
     world: str = "default",
@@ -688,6 +696,7 @@ def create_occupancy_map(
         )
 
 
+@mock_only("Nav2 is not integrated; no goal, map, path or status is real")
 def update_costmap(
     updates: list,
     response_format: str = "concise",
@@ -778,6 +787,7 @@ def update_costmap(
         )
 
 
+@mock_only("Nav2 is not integrated; no goal, map, path or status is real")
 def follow_waypoints(
     waypoints: list,
     mode: str = "sequence",
@@ -867,6 +877,7 @@ def follow_waypoints(
         )
 
 
+@mock_only("Nav2 is not integrated; no goal, map, path or status is real")
 def plan_coverage_path(
     area: dict,
     algorithm: str = "boustrophedon",

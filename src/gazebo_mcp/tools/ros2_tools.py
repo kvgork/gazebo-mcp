@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Any
 
 from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.tools._honesty import label_on_mock, unavailable
 from gazebo_mcp.utils import OperationResult, TokenEstimates
 from gazebo_mcp.utils.exceptions import (
     GazeboMCPError,
@@ -37,6 +38,7 @@ _logger = get_logger("ros2_tools")
 _publisher_cache: dict[str, Any] = {}
 
 
+@label_on_mock
 def list_topics(
     response_format: str = "filtered",
     filter_prefix: str | None = None,
@@ -85,6 +87,9 @@ def list_topics(
 
             _logger.info(f"Discovered {len(all_topics)} ROS2 topics")
         else:
+            r = unavailable("list_topics")
+            if r is not None:
+                return r
             all_topics = _get_mock_topics()
             _logger.warning("Using mock topic data - ROS2 not available")
 
@@ -160,6 +165,7 @@ def list_topics(
         )
 
 
+@label_on_mock
 def get_topic_info(
     topic_name: str,
 ) -> OperationResult:
@@ -243,6 +249,9 @@ def get_topic_info(
                 },
             )
         else:
+            r = unavailable("get_topic_info")
+            if r is not None:
+                return r
             _logger.warning("Using mock topic info - ROS2 not available")
             # Return mock info for the requested topic
             mock_topics = _get_mock_topics()
@@ -284,6 +293,7 @@ def get_topic_info(
         )
 
 
+@label_on_mock
 def publish_twist(
     topic_name: str = "/cmd_vel",
     linear_x: float = 0.0,
@@ -374,6 +384,9 @@ def publish_twist(
                 },
             )
         else:
+            r = unavailable("publish_twist")
+            if r is not None:
+                return r
             _logger.warning(f"Mock publish_twist to {topic_name} - ROS2 not available")
             return OperationResult(
                 success=True,
@@ -410,6 +423,7 @@ def publish_twist(
         )
 
 
+@label_on_mock
 def get_transform(
     target_frame: str,
     source_frame: str,
@@ -504,6 +518,9 @@ def get_transform(
                 },
             )
         else:
+            r = unavailable("get_transform")
+            if r is not None:
+                return r
             _logger.warning("Using mock transform data - ROS2 not available")
             return OperationResult(
                 success=True,
@@ -572,6 +589,7 @@ def _categorize_topic(topic_name: str, msg_types: list[str]) -> str:
     return "other"
 
 
+@label_on_mock
 def get_joint_states(
     model_name: str | None = None,
     topic_name: str = "/joint_states",
@@ -633,6 +651,9 @@ def get_joint_states(
 
         else:
             # Mock data matching a typical TurtleBot3 Burger
+            r = unavailable("get_joint_states")
+            if r is not None:
+                return r
             mock_joints = [
                 {"name": "wheel_left_joint",  "position": 0.23, "velocity": 0.0, "effort": 0.0},
                 {"name": "wheel_right_joint", "position": 0.21, "velocity": 0.0, "effort": 0.0},

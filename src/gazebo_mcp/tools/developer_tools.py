@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any
 
 from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.tools._honesty import mock_only
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboMCPError
 from gazebo_mcp.utils.logger import get_logger
@@ -55,6 +56,7 @@ _VALID_VIZ_TYPES = {"point_cloud", "marker", "trajectory", "map", "laser_scan", 
 _VALID_COMPRESSIONS = {"none", "lz4", "zstd"}
 
 
+@mock_only("no marker is published to Gazebo or RViz")
 def add_debug_marker(
     marker_type: str,
     points: list = None,
@@ -230,6 +232,7 @@ def clear_debug_markers(marker_id: str = None) -> OperationResult:
         )
 
 
+@mock_only("no visual effect is applied")
 def highlight_model(
     model_name: str,
     effect: str = "glow",
@@ -469,6 +472,7 @@ def add_rviz_visualization(
         )
 
 
+@mock_only("nothing is recorded; run 'ros2 bag record' or use world_start recording")
 def start_recording(
     topics: list = None,
     output_path: str = "gazebo_recording",
@@ -566,6 +570,7 @@ def start_recording(
         )
 
 
+@mock_only("no recording is running in this server")
 def stop_recording() -> OperationResult:
     """
     Stop an active recording session.
@@ -632,6 +637,7 @@ def stop_recording() -> OperationResult:
         )
 
 
+@mock_only("nothing is played back; use world_replay or 'ros2 bag play'")
 def playback_recording(
     bag_path: str,
     rate: float = 1.0,
@@ -712,6 +718,7 @@ def playback_recording(
         )
 
 
+@mock_only("model states are not read from the simulator")
 def save_snapshot(
     name: str,
     include_velocities: bool = True,
@@ -791,6 +798,7 @@ def save_snapshot(
         )
 
 
+@mock_only("model states are not written to the simulator")
 def restore_snapshot(name: str) -> OperationResult:
     """
     Restore a previously saved simulation snapshot.
@@ -858,6 +866,7 @@ def restore_snapshot(name: str) -> OperationResult:
         )
 
 
+@mock_only("performance figures are hardcoded; use world_get_stats")
 def profile_simulation(
     duration: float = 5.0,
     response_format: str = "concise",
@@ -937,6 +946,7 @@ def profile_simulation(
         )
 
 
+@mock_only("the bottleneck list is hardcoded; nothing is measured")
 def identify_bottlenecks(response_format: str = "concise") -> OperationResult:
     """
     Identify performance bottlenecks in the simulation.

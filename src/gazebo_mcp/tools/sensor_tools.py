@@ -21,6 +21,7 @@ from datetime import datetime
 from typing import Any
 
 from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.tools._honesty import label_on_mock, mock_only, unavailable
 from gazebo_mcp.utils import OperationResult, TokenEstimates
 from gazebo_mcp.utils.exceptions import (
     GazeboMCPError,
@@ -42,6 +43,7 @@ _logger = get_logger("sensor_tools")
 _sensor_data_cache: dict[str, Any] = {}
 
 
+@mock_only("the sensor list is invented; use sensor_list")
 def list_sensors(
     model_name: str | None = None,
     sensor_type: str | None = None,
@@ -177,6 +179,7 @@ def list_sensors(
         )
 
 
+@mock_only("sensor readings are invented; use sensor_snapshot")
 def get_sensor_data(
     sensor_name: str, timeout: float = 5.0, response_format: str = "concise"
 ) -> OperationResult:
@@ -262,6 +265,7 @@ def get_sensor_data(
         )
 
 
+@label_on_mock
 def subscribe_sensor_stream(
     sensor_name: str, topic_name: str, message_type: str = "auto"
 ) -> OperationResult:
@@ -334,10 +338,16 @@ def subscribe_sensor_stream(
                     "topic": topic_name,
                     "message_type": message_type,
                     "subscribed": True,
-                    "note": f"Data will be cached in memory and available via get_sensor_data('{sensor_name}')",
+                    "note": (
+                        "Messages are cached in server memory, but no tool returns that cache on a "
+                        "real backend; read the sensor with sensor_snapshot"
+                    ),
                 },
             )
         else:
+            r = unavailable("subscribe_sensor_stream")
+            if r is not None:
+                return r
             _logger.warning("Cannot subscribe - Gazebo not available")
             return OperationResult(
                 success=True,

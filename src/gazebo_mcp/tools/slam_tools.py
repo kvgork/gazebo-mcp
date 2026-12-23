@@ -12,6 +12,7 @@ Gazebo/ROS2 stack, so they can be exercised without a running simulator.
 from datetime import datetime, timezone
 
 from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.tools._honesty import mock_only
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboMCPError
 from gazebo_mcp.utils.logger import get_logger
@@ -46,6 +47,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+@mock_only("SLAM is not integrated; no session, map or localization is real")
 def start_slam(
     backend: str = "slam_toolbox",
     robot: str = None,
@@ -145,6 +147,7 @@ def start_slam(
         )
 
 
+@mock_only("SLAM is not integrated; no session, map or localization is real")
 def save_slam_map(
     map_name: str,
     output_path: str = None,
@@ -248,6 +251,7 @@ def save_slam_map(
         )
 
 
+@mock_only("SLAM is not integrated; no session, map or localization is real")
 def load_slam_map(
     map_path: str,
     response_format: str = "concise",
@@ -333,6 +337,7 @@ def load_slam_map(
         )
 
 
+@mock_only("SLAM is not integrated; no session, map or localization is real")
 def localize_robot(
     method: str = "amcl",
     initial_pose: dict = None,
@@ -430,6 +435,7 @@ def localize_robot(
         )
 
 
+@mock_only("SLAM is not integrated; no session, map or localization is real")
 def get_localization_quality(response_format: str = "concise") -> OperationResult:
     """
     Assess the quality of the current localization estimate.
@@ -509,6 +515,7 @@ def get_localization_quality(response_format: str = "concise") -> OperationResul
         )
 
 
+@mock_only("SLAM is not integrated; no session, map or localization is real")
 def detect_loop_closure(response_format: str = "concise") -> OperationResult:
     """
     Detect loop closures in the current SLAM session.

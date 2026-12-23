@@ -757,9 +757,13 @@ Steps:
      remembers the last non-`None` `step_size` per world in `self._step_size` (default 0.001).
    - `get_world_stats` = `_require_world`. `get_world_properties` takes `sim_time`/`paused` from it.
    - `list_entities`: `_require_world`, then `scene_model_names`; `None` -> `GazeboNotRunningError`; `[]` is a
-     valid answer. `get_entity_states`: `_require_world`, then `pose_snapshot`; `None` ->
-     `GazeboNotRunningError`. `get_entity_state` reads the same snapshot (one subprocess) and raises
-     `ModelNotFoundError` for an unknown name.
+     valid answer. `get_entity_states`: `_require_world`, then `pose_snapshot` and `scene_model_names` run
+     together with `gather`; `None` from either -> `GazeboNotRunningError`; keep **only** snapshot entries whose
+     name is a scene model. The raw `Pose_V` also carries links, visuals and lights (live check: `ground, box,
+     cam, l, v, sunVisual, sun`), which must never be reported as models. `get_entity_state` uses the same
+     filtered result and raises `ModelNotFoundError` for an unknown name.
+   - `gz topic -l` takes about 2 s per call (live check), `stats` and `pose_snapshot` about 0.1 s. Never call
+     `topic_list`, `contact_topics` or `list_worlds` twice in one operation, and run independent reads together.
    - `list_sensors`, `sensor_snapshot`, `param_list`, `param_get`, `param_set`, `apply_wrench_topic`,
      `clear_wrench`, `command_joint`, `command_joint_trajectory`: call `_require_world` first.
    - `_call_service_async`: a service that is not available raises `RosBridgeUnavailableError(service_name)`
@@ -800,7 +804,8 @@ Steps:
    - `gz_bin` `None` -> `GzCliNotFoundError` from `get_world_stats`; stats `None` with `list_worlds` empty ->
      `GazeboNotRunningError`; with `["other"]` -> `WorldNotFoundError` carrying it; the same guard fires for
      `list_sensors`, `param_list`, `sensor_camera_image`, `get_contacts`, `apply_wrench_topic`;
-   - `list_entities` raises on `None`, returns `[]` on `[]`; `get_entity_states` from the pose fixture;
+   - `list_entities` raises on `None`, returns `[]` on `[]`; `get_entity_states` from the pose fixture returns
+     exactly the scene models (no `l`, `v`, `sun`);
    - reset sends `pause=True, reset="all"` when paused and `pause=False` otherwise;
    - step on a running world sends `pause` first; a fake whose iterations rise 101 then stop raises
      `StepIncompleteError` with `iterations_reached == 101` (patch `asyncio.sleep` and the deadline clock so
@@ -872,11 +877,14 @@ Steps:
      gazebo_connected: True`; any exception gives `success=True, running: False, gazebo_connected: False,
      reason: <error_code or text>`. The module global `_simulation_paused` no longer feeds this payload.
    - `get_simulation_time`: real values or `fail(e, "GET_TIME_ERROR")`.
-   - `pause_simulation`, `unpause_simulation`, `reset_simulation`: in the else branch use `unavailable(...)`
-     and `label_mock` as in U4 step 3.
+   - `pause_simulation`, `unpause_simulation`, `reset_simulation`: in the else branch use `unavailable(...)`;
+     decorate each with `@label_on_mock` from `tools/_honesty.py`. On the mock backend `use_real_gazebo()` is
+     true, so the "real" branch runs against the mock adapter and must be labelled too (found in U4).
    - `list_worlds` / `_discover_worlds`: on a real backend return what `gz_cli.list_worlds()` finds (an empty
      list is a valid answer; no `["default"]` fallback); mock keeps its answer through `label_mock`.
    - `set_simulation_speed`: `@mock_only("use world_set_physics(rtf=...)")`.
+   - `src/gazebo_mcp/server/adapters/simulation_tools_adapter.py:21,26,31` pass `world="default"` to pause,
+     unpause and reset: an omitted world must reach the tool as `None` (as done for model_management in U4).
 6. `tests/unit/test_bridge_v040.py`:
    - `resolve_world`: explicit wins; mock active world on the bridge wins over config; config otherwise; two
      bridges bound through `set_current_bridge` have independent active worlds;
@@ -1406,6 +1414,7 @@ execution_shape:
         - src/gazebo_mcp/tools/_bridge_helper.py
         - src/gazebo_mcp/tools/_errors.py
         - src/gazebo_mcp/tools/simulation_tools.py
+        - src/gazebo_mcp/server/adapters/simulation_tools_adapter.py
         - tests/unit/test_bridge_v040.py
         - tests/unit/test_simulation_tools.py
         - tests/unit/test_mock_adapter.py

@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.tools._honesty import mock_only
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboMCPError
 from gazebo_mcp.utils.logger import get_logger
@@ -96,6 +97,7 @@ def _deprecation_guard(name: str, replacement: str) -> OperationResult | None:
     return None
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def fuse_sensor_data(
     fusion_type: str,
     sensors: list,
@@ -209,6 +211,7 @@ def fuse_sensor_data(
         )
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def visualize_sensor_data(
     sensor: str,
     visualization_type: str,
@@ -300,6 +303,7 @@ def visualize_sensor_data(
         )
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def process_sensor_data(
     sensor: str,
     processing: str,
@@ -392,6 +396,7 @@ def process_sensor_data(
         )
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def calibrate_sensor(
     sensor: str,
     calibration_type: str,
@@ -490,6 +495,7 @@ def calibrate_sensor(
         )
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def monitor_sensor_health(
     sensor: str = None,
     response_format: str = "concise",
@@ -587,6 +593,7 @@ def monitor_sensor_health(
         )
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def record_sensor_stream(
     sensors: list,
     output_path: str,
@@ -696,6 +703,7 @@ def record_sensor_stream(
         )
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def detect_objects_in_view(
     camera: str,
     model: str = "default",
@@ -783,6 +791,7 @@ def detect_objects_in_view(
         )
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def segment_camera_image(
     camera: str,
     mode: str = "semantic",
