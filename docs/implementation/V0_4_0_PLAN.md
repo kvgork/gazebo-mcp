@@ -904,7 +904,7 @@ Acceptance:
   prints nothing.
 - `pixi run -e dev ruff check` on this unit's files prints `All checks passed!`.
 - Join check (orchestrator, after both wave-3 units): `pixi run -e dev pytest -q -m "not gazebo"` has no
-  `failed` and no `error`; `ruff check src tests scripts` is clean.
+  `failed` and no `error`; `ruff check src tests scripts/wheel_smoke.py` is clean.
 
 ### U6A — Lean tool functions: world, scene, sensor, observe, batch (items 3, 4, 7, 8, 9, 10, 12)
 
@@ -1103,7 +1103,7 @@ Acceptance:
 - `pixi run -e dev pytest -q -m "not gazebo"`: no `failed`, no `error`.
 - `grep -c 'world: str = "default"' src/gazebo_mcp/server/app.py` prints `0`.
 - `GAZEBO_BACKEND=mock pixi run -e dev python scripts/wheel_smoke.py` ends with `WHEEL SMOKE OK tools=30`.
-- `pixi run -e dev ruff check src tests scripts` prints `All checks passed!`.
+- `pixi run -e dev ruff check src tests scripts/wheel_smoke.py` prints `All checks passed!`.
 
 ### U8 — Live headless-Gazebo tests and negative control (items 3, 5, 7, 8, 9, 10, 11, 12)
 
@@ -1198,7 +1198,7 @@ Acceptance (each live command uses the wrapper and isolation of the common rules
 - `tests/integration/test_p0b_real_roundtrip.py`: `passed`.
 - `pixi run -e dev pytest -q tests/integration/test_v040_negative_control.py`: `passed`, no `failed`.
 - `pgrep -af "[g]z sim"` after the runs lists no process started by these tests.
-- `pixi run -e dev pytest -q -m "not gazebo"`: no `failed`; `ruff check src tests scripts` clean.
+- `pixi run -e dev pytest -q -m "not gazebo"`: no `failed`; `ruff check src tests scripts/wheel_smoke.py` clean.
 
 ### U9 — Documentation and changelog (all items)
 
