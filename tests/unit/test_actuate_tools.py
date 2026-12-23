@@ -40,6 +40,8 @@ def _force_mock_backend(monkeypatch):
     of any path a prior test configured.
     """
     monkeypatch.setenv("GAZEBO_BACKEND", "mock")
+    # The mock read-back helpers default to "default"; the tools to the configured world.
+    monkeypatch.setenv("GAZEBO_WORLD_NAME", "default")
     import gazebo_mcp.tools._bridge_helper as bh
 
     bh._bridge_node = None

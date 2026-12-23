@@ -38,9 +38,9 @@ from importlib.resources import files as _resource_files
 from pathlib import Path
 
 from gazebo_mcp.bridge.config import GazeboConfig
-from gazebo_mcp.tools._bridge_helper import get_bridge
+from gazebo_mcp.tools._bridge_helper import get_bridge, resolve_world
+from gazebo_mcp.tools._errors import fail
 from gazebo_mcp.utils import OperationResult
-from gazebo_mcp.utils.exceptions import ActuationBoundsExceeded
 from gazebo_mcp.utils.logger import get_logger
 
 _logger = get_logger("actuate_tools")
@@ -154,50 +154,52 @@ async def actuate_wrench(
     tz: float = 0.0,
     duration: float = 0.0,
     persistent: bool = False,
-    world: str = "default",
+    world: str | None = None,
 ) -> OperationResult:
     """Apply a wrench (force + torque) to an entity via the wrench topic."""
     try:
+        world = resolve_world(world)
         b = get_bridge()
         ok = await b.apply_wrench_topic(
-            entity, "", (fx, fy, fz), (tx, ty, tz), duration, persistent, world
+            entity, "", (fx, fy, fz), (tx, ty, tz), duration, persistent,
+            world=world,
         )
-        return OperationResult(
-            success=True,
-            data={
-                "entity": entity,
-                "applied": ok,
-                "force": [fx, fy, fz],
-                "torque": [tx, ty, tz],
-                "duration": duration,
-                "persistent": persistent,
-                "world": world,
-            },
-        )
-    except ActuationBoundsExceeded as e:
-        # Surface the specific safety-bound error_code (strict-mode over-limit, or
-        # the always-on persistent-wrench cap) instead of the generic
-        # ACTUATE_OP_FAILED, so clients can distinguish a bounds rejection.
-        return OperationResult(success=False, error=str(e), error_code=e.error_code)
+        data = {
+            "entity": entity,
+            "applied": ok,
+            "force": [fx, fy, fz],
+            "torque": [tx, ty, tz],
+            "duration": duration,
+            "persistent": persistent,
+            "world": world,
+        }
+        if not ok:
+            return fail(
+                RuntimeError(f"the wrench on '{entity}' was not applied (rejected or throttled)"),
+                _ACTUATE_OP_FAILED,
+                **data,
+            )
+        return OperationResult(success=True, data=data)
     except Exception as e:  # noqa: BLE001
-        return OperationResult(success=False, error=str(e), error_code=_ACTUATE_OP_FAILED)
+        return fail(e, _ACTUATE_OP_FAILED)
 
 
-async def actuate_clear_wrench(entity: str, world: str = "default") -> OperationResult:
+async def actuate_clear_wrench(entity: str, world: str | None = None) -> OperationResult:
     """Clear any wrench applied to an entity."""
     try:
+        world = resolve_world(world)
         b = get_bridge()
         ok = await b.clear_wrench(entity, world=world)
-        return OperationResult(
-            success=True, data={"entity": entity, "cleared": ok, "world": world}
-        )
-    except ActuationBoundsExceeded as e:
-        # Surface the specific safety-bound error_code (strict-mode over-limit, or
-        # the always-on persistent-wrench cap) instead of the generic
-        # ACTUATE_OP_FAILED, so clients can distinguish a bounds rejection.
-        return OperationResult(success=False, error=str(e), error_code=e.error_code)
+        data = {"entity": entity, "cleared": ok, "world": world}
+        if not ok:
+            return fail(
+                RuntimeError(f"the wrench on '{entity}' was not cleared"),
+                _ACTUATE_OP_FAILED,
+                **data,
+            )
+        return OperationResult(success=True, data=data)
     except Exception as e:  # noqa: BLE001
-        return OperationResult(success=False, error=str(e), error_code=_ACTUATE_OP_FAILED)
+        return fail(e, _ACTUATE_OP_FAILED)
 
 
 async def actuate_joint(
@@ -205,7 +207,7 @@ async def actuate_joint(
     joint: str,
     mode: str = "pos",
     value: float = 0.0,
-    world: str = "default",
+    world: str | None = None,
 ) -> OperationResult:
     """Command a single joint (pos/vel/force), validated against the manifest.
 
@@ -216,6 +218,7 @@ async def actuate_joint(
         the joint's [lower, upper]
     """
     try:
+        world = resolve_world(world)
         # Mode validation BEFORE any bridge call. The verified mock path accepts
         # any mode string, so validate here (the deferred modern adapter also
         # rejects unknown modes, but that path is not exercised under -e dev).
@@ -257,31 +260,30 @@ async def actuate_joint(
                     )
 
         b = get_bridge()
-        ok = await b.command_joint(model, joint, mode, value, world)
-        return OperationResult(
-            success=True,
-            data={
-                "model": model,
-                "joint": joint,
-                "mode": mode,
-                "value": value,
-                "applied": ok,
-                "world": world,
-            },
-        )
-    except ActuationBoundsExceeded as e:
-        # Surface the specific safety-bound error_code (strict-mode over-limit, or
-        # the always-on persistent-wrench cap) instead of the generic
-        # ACTUATE_OP_FAILED, so clients can distinguish a bounds rejection.
-        return OperationResult(success=False, error=str(e), error_code=e.error_code)
+        ok = await b.command_joint(model, joint, mode, value, world=world)
+        data = {
+            "model": model,
+            "joint": joint,
+            "mode": mode,
+            "value": value,
+            "applied": ok,
+            "world": world,
+        }
+        if not ok:
+            return fail(
+                RuntimeError(f"the command for joint '{joint}' of '{model}' was not applied"),
+                _ACTUATE_OP_FAILED,
+                **data,
+            )
+        return OperationResult(success=True, data=data)
     except Exception as e:  # noqa: BLE001
-        return OperationResult(success=False, error=str(e), error_code=_ACTUATE_OP_FAILED)
+        return fail(e, _ACTUATE_OP_FAILED)
 
 
 async def actuate_joint_trajectory(
     model: str,
     points: list,
-    world: str = "default",
+    world: str | None = None,
     joint_names: list | None = None,
 ) -> OperationResult:
     """Command a joint trajectory for a model.
@@ -313,6 +315,7 @@ async def actuate_joint_trajectory(
     clamp as a live safety backstop on this path.
     """
     try:
+        world = resolve_world(world)
         # Trajectory-shape validation BEFORE any bridge call. The mock path would
         # otherwise silently accept malformed input (e.g. None, a bare string, or
         # dicts missing ``positions``) and store garbage.
@@ -471,24 +474,23 @@ async def actuate_joint_trajectory(
         ok = await b.command_joint_trajectory(
             model,
             points,
-            world,
+            world=world,
             limits=(limits if joint_names is not None else None),
             joint_names=joint_names,
         )
-        return OperationResult(
-            success=True,
-            data={
-                "model": model,
-                "applied": ok,
-                "num_points": len(points) if points else 0,
-                "world": world,
-                "joint_names": joint_names,
-            },
-        )
-    except ActuationBoundsExceeded as e:
-        # Surface the specific safety-bound error_code (strict-mode over-limit, or
-        # the always-on persistent-wrench cap) instead of the generic
-        # ACTUATE_OP_FAILED, so clients can distinguish a bounds rejection.
-        return OperationResult(success=False, error=str(e), error_code=e.error_code)
+        data = {
+            "model": model,
+            "applied": ok,
+            "num_points": len(points) if points else 0,
+            "world": world,
+            "joint_names": joint_names,
+        }
+        if not ok:
+            return fail(
+                RuntimeError(f"the joint trajectory for '{model}' was not applied"),
+                _ACTUATE_OP_FAILED,
+                **data,
+            )
+        return OperationResult(success=True, data=data)
     except Exception as e:  # noqa: BLE001
-        return OperationResult(success=False, error=str(e), error_code=_ACTUATE_OP_FAILED)
+        return fail(e, _ACTUATE_OP_FAILED)

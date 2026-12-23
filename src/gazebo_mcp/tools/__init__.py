@@ -12,20 +12,28 @@ Tool modules that implement Gazebo simulation control:
 - advanced_sensor_tools: Sensor fusion, visualization, processing, calibration
 - slam_tools: SLAM mapping, localization, loop closure detection
 - nav2_tools: Nav2 navigation, path planning, costmaps, waypoint missions
-- world: Lean P0-B world-control tools (step/set_physics/seed/get_stats)
-- scene: Lean P0-B scene/entity tools (spawn/get_state/set_state/remove/list)
-- actuate: Lean P1 actuation tools (wrench/clear_wrench/joint/joint_trajectory)
-- sensor: Lean P2 one-shot sensor tools (list/snapshot/camera_image)
-- param: Lean P2 simulation-parameter tools (list/get/set)
+
+The default MCP surface is 30 lean tools:
+- world: step, set_physics, seed, get_stats, pause, resume, reset (7)
+- scene: spawn, get_state, set_state, remove, list_models, get_contacts (6)
+- observe: step, observe and check in one call (1)
+- batch: comparable batch runs (1)
+- actuate: wrench, clear_wrench, joint, joint_trajectory (4)
+- sensor: list, snapshot, camera_image (3)
+- param: list, get, set (3)
+- lifecycle: world start, stop, save, validate, replay (5)
+The modules listed above these are the legacy tools, mounted only on request.
 """
 
 from . import (
     actuate,
     advanced_sensor_tools,
+    batch,
     developer_tools,
     model_management,
     multi_robot_tools,
     nav2_tools,
+    observe,
     param,
     ros2_tools,
     scene,
@@ -53,4 +61,6 @@ __all__ = [
     "actuate",
     "sensor",
     "param",
+    "observe",
+    "batch",
 ]
