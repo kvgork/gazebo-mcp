@@ -1,0 +1,185 @@
+ambient {
+  r: 0.4
+  g: 0.4
+  b: 0.4
+  a: 1
+}
+background {
+  r: 0.7
+  g: 0.7
+  b: 0.7
+  a: 1
+}
+shadows: true
+grid: true
+model {
+  name: "ground"
+  id: 4
+  pose {
+    position {
+    }
+    orientation {
+      w: 1
+    }
+  }
+  link {
+    id: 5
+    name: "l"
+    pose {
+      position {
+      }
+      orientation {
+        w: 1
+      }
+    }
+  }
+}
+model {
+  name: "box"
+  id: 7
+  pose {
+    position {
+      z: 0.5999902
+    }
+    orientation {
+      w: 1
+    }
+  }
+  link {
+    id: 8
+    name: "l"
+    pose {
+      position {
+      }
+      orientation {
+        w: 1
+      }
+    }
+    visual {
+      name: "v"
+      id: 9
+      parent_id: 8
+      cast_shadows: true
+      pose {
+        position {
+        }
+        orientation {
+          w: 1
+        }
+      }
+      geometry {
+        box {
+          size {
+            x: 1
+            y: 1
+            z: 1
+          }
+        }
+      }
+    }
+    sensor {
+      name: "cs"
+      id: 11
+      parent_id: 8
+      type: "contact_sensor"
+      pose {
+        position {
+        }
+        orientation {
+          w: 1
+        }
+      }
+    }
+  }
+}
+model {
+  name: "cam"
+  id: 12
+  pose {
+    position {
+      x: -3
+      z: 1
+    }
+    orientation {
+      w: 1
+    }
+  }
+  link {
+    id: 13
+    name: "l"
+    pose {
+      position {
+      }
+      orientation {
+        w: 1
+      }
+    }
+    sensor {
+      name: "camera"
+      id: 14
+      parent_id: 13
+      type: "camera"
+      pose {
+        position {
+        }
+        orientation {
+          w: 1
+        }
+      }
+      camera {
+        horizontal_fov: 1.05
+        image_size {
+          x: 64
+          y: 48
+        }
+        image_format: "RGB_INT8"
+        near_clip: 0.1
+        far_clip: 50
+        distortion {
+          center {
+            x: 0.5
+            y: 0.5
+          }
+        }
+      }
+    }
+  }
+}
+light {
+  name: "sun"
+  type: DIRECTIONAL
+  pose {
+    position {
+      z: 10
+    }
+    orientation {
+      w: 1
+    }
+  }
+  diffuse {
+    r: 1
+    g: 1
+    b: 1
+    a: 1
+  }
+  specular {
+    r: 0.1
+    g: 0.1
+    b: 0.1
+    a: 1
+  }
+  attenuation_constant: 1
+  attenuation_linear: 1
+  direction {
+    x: -0.5
+    y: 0.1
+    z: -0.9
+  }
+  range: 10
+  id: 15
+  parent_id: 1
+  intensity: 1
+  visualize_visual: true
+}
+origin_visual: true
+

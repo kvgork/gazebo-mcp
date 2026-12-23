@@ -219,6 +219,62 @@ class SimulationError(GazeboError):
         )
 
 
+class GzCliNotFoundError(GazeboError):
+    """The ``gz`` command-line tool is not available."""
+
+    def __init__(
+        self,
+        message: str = (
+            "The 'gz' command was not found. Run the server in the pixi 'sim' environment "
+            "(set GAZEBO_MCP_PIXI_ENV=sim)."
+        ),
+    ):
+        super().__init__(
+            message=message,
+            error_code="GZ_CLI_NOT_FOUND",
+            suggestions=["Set GAZEBO_MCP_PIXI_ENV=sim and restart the MCP server"]
+        )
+
+
+class WorldPausedError(GazeboError):
+    """The requested data is only published while simulation time advances."""
+
+    def __init__(
+        self,
+        message: str = "The world is paused; sensor topics publish only while sim time advances",
+        suggestion: str = "Advance the world with a step (world_step_observe) or resume it",
+    ):
+        super().__init__(message=message, error_code="WORLD_PAUSED", suggestions=[suggestion])
+
+
+class StepIncompleteError(GazeboError):
+    """A requested step did not finish before its deadline."""
+
+    def __init__(self, steps: int, iterations_reached: int):
+        self.steps = steps
+        self.iterations_reached = iterations_reached
+        super().__init__(
+            message=(
+                f"Step incomplete: {iterations_reached} of {steps} iterations reached "
+                "before the deadline"
+            ),
+            error_code="STEP_INCOMPLETE",
+            suggestions=["Request fewer steps and check system load"]
+        )
+
+
+class RosBridgeUnavailableError(GazeboError):
+    """A ``ros_gz`` bridge service is not available."""
+
+    def __init__(self, service: str):
+        self.service = service
+        super().__init__(
+            message=f"ROS service '{service}' is not available",
+            error_code="ROS_BRIDGE_UNAVAILABLE",
+            suggestions=["Start the ros_gz bridge, or use world_start with with_ros_bridge=true"]
+        )
+
+
 # Model Exceptions:
 
 class ModelError(GazeboMCPError):
@@ -391,6 +447,20 @@ class WorldInvalidError(WorldError):
                 "Check SDF format documentation",
                 "Fix syntax errors"
             ]
+        )
+
+
+class WorldNotFoundError(WorldError):
+    """The named world is not running, but other worlds are."""
+
+    def __init__(self, world: str, available_worlds: list[str]):
+        self.world = world
+        self.available_worlds = list(available_worlds)
+        available = ", ".join(self.available_worlds) or "none"
+        super().__init__(
+            message=f"World '{world}' not found. Available worlds: {available}",
+            error_code="WORLD_NOT_FOUND",
+            suggestions=["Pass one of the available worlds as the 'world' argument"]
         )
 
 
