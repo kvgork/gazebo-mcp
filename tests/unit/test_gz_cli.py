@@ -265,7 +265,7 @@ def test_open_subscription_command(monkeypatch):
     monkeypatch.setattr(gz_cli, "gz_bin", lambda: "gz")
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: seen.update(cmd=cmd, **kw))
     gz_cli.open_subscription("/t").output.close()
-    assert seen["cmd"] == ["gz", "topic", "-e", "--json-output", "-t", "/t"]
+    assert seen["cmd"] == ["gz", "topic", "-e", "--json-output", "-d", "60", "-t", "/t"]
     assert seen["stdin"] == subprocess.DEVNULL
     assert seen["stdout"] != subprocess.PIPE
 

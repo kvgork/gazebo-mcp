@@ -83,7 +83,8 @@ def _read_topic(topic: str, timeout: float) -> dict | None:
 
 def _seconds(stamp: dict) -> float:
     # proto3 JSON omits zero fields and writes 64-bit integers as strings.
-    return int(stamp.get("sec", 0)) + int(stamp.get("nsec", 0)) * 1e-9
+    # Rounded to a nanosecond, so 1.636 does not come out as 1.6360000000000001.
+    return round(int(stamp.get("sec", 0)) + int(stamp.get("nsec", 0)) * 1e-9, 9)
 
 
 def message_stamp(obj: dict) -> float | None:
@@ -270,6 +271,11 @@ class Subscription:
     failed: bool = False  # the child exited by itself, so silence proves nothing
 
 
+# A listener ends by itself after this many seconds, so one that outlives a killed
+# server cannot linger. The longest capture (a 30 s step cap) fits well within it.
+SUBSCRIPTION_MAX_S = "60"
+
+
 def open_subscription(topic: str) -> Subscription | None:
     """
     Subscribe to ``topic``; finish with :func:`collect_subscription`.
@@ -283,7 +289,7 @@ def open_subscription(topic: str) -> Subscription | None:
     output = tempfile.TemporaryFile()
     try:
         proc = subprocess.Popen(
-            [binary, "topic", "-e", "--json-output", "-t", topic],
+            [binary, "topic", "-e", "--json-output", "-d", SUBSCRIPTION_MAX_S, "-t", topic],
             stdin=subprocess.DEVNULL,
             stdout=output,
             stderr=subprocess.DEVNULL,
