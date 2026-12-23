@@ -225,29 +225,55 @@ def test_world_control_reads_the_reply(monkeypatch):
 # Subscriptions.
 
 
-def child(code: str) -> subprocess.Popen:
-    return subprocess.Popen(
-        [sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+def stream(monkeypatch, tmp_path, code: str) -> gz_cli.Subscription:
+    """A real subscription whose ``gz`` is a Python script running ``code``."""
+    script = tmp_path / "gz"
+    script.write_text(f"#!{sys.executable}\nimport sys, time\n{code}\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(gz_cli, "gz_bin", lambda: str(script))
+    return gz_cli.open_subscription("/t")
+
+
+def test_subscription_returns_the_last_message(monkeypatch, tmp_path):
+    # Far more than a pipe holds, then a half-written message.
+    code = (
+        "for i in range(20000): print('{\"a\": %d}' % i)\n"
+        "print('{\"a\":', flush=True)\ntime.sleep(30)"
     )
+    handle = stream(monkeypatch, tmp_path, code)
+    assert gz_cli.collect_subscription(handle, settle=1.0) == {"a": 19999}
+    assert handle.failed is False
+    assert handle.proc.returncode is not None and handle.output.closed
 
 
-def test_collect_subscription():
-    assert gz_cli.collect_subscription(child("print('{\"a\": 1}')"), 10.0) == {"a": 1}
+def test_silent_subscription_is_reaped(monkeypatch, tmp_path):
+    handle = stream(monkeypatch, tmp_path, "time.sleep(30)")
+    assert gz_cli.collect_subscription(handle, settle=0.2) is None
+    assert handle.failed is False
+    assert handle.proc.returncode < 0 and handle.output.closed
+    gz_cli.close_subscription(handle)
 
 
-def test_collect_subscription_kills_on_timeout():
-    proc = child("import time; time.sleep(30)")
-    assert gz_cli.collect_subscription(proc, 0.2) is None
-    assert proc.returncode is not None and proc.returncode < 0
+def test_subscription_that_exits_by_itself_is_flagged(monkeypatch, tmp_path):
+    handle = stream(monkeypatch, tmp_path, "sys.exit(1)")
+    assert gz_cli.collect_subscription(handle, settle=1.0) is None
+    assert handle.failed is True
 
 
 def test_open_subscription_command(monkeypatch):
     seen = {}
     monkeypatch.setattr(gz_cli, "gz_bin", lambda: "gz")
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: seen.update(cmd=cmd, **kw))
-    gz_cli.open_subscription("/t")
-    assert seen["cmd"] == ["gz", "topic", "-e", "-n", "1", "--json-output", "-t", "/t"]
+    gz_cli.open_subscription("/t").output.close()
+    assert seen["cmd"] == ["gz", "topic", "-e", "--json-output", "-t", "/t"]
     assert seen["stdin"] == subprocess.DEVNULL
+    assert seen["stdout"] != subprocess.PIPE
+
+
+def test_message_stamp():
+    assert gz_cli.message_stamp(fixture_json("camera.json")) == pytest.approx(0.475)
+    assert gz_cli.message_stamp(fixture_json("contact.json")) == pytest.approx(0.373)
+    assert gz_cli.message_stamp({}) is None
 
 
 # Image formats.
@@ -364,6 +390,7 @@ def test_downsample():
         (exceptions.WorldPausedError(), "WORLD_PAUSED"),
         (exceptions.StepIncompleteError(100, 7), "STEP_INCOMPLETE"),
         (exceptions.RosBridgeUnavailableError("/world/a/create"), "ROS_BRIDGE_UNAVAILABLE"),
+        (exceptions.NoContactSensorsError("a", "box"), "NO_CONTACT_SENSORS"),
     ],
 )
 def test_new_exceptions(error, code):
@@ -377,3 +404,5 @@ def test_new_exception_payloads():
     assert "'sim'" in exceptions.GzCliNotFoundError().message
     assert exceptions.WorldNotFoundError("a", ["b"]).available_worlds == ["b"]
     assert exceptions.StepIncompleteError(100, 7).iterations_reached == 7
+    assert "may still execute" in exceptions.StepIncompleteError(100, 7).message
+    assert isinstance(exceptions.NoContactSensorsError("a"), LookupError)

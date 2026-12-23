@@ -1,16 +1,13 @@
 """
-GazeboDetector backend-fallback policy (P*-real #6).
+GazeboDetector with no live Gazebo.
 
-When no live Gazebo is detected, the detector falls back to the MOCK backend so
-no-Gazebo dev/CI stays usable — but in PRODUCTION that would silently serve fake
-data behind a real-looking API. ``GAZEBO_STRICT_BACKEND`` is the opt-in gate that
-turns the fallback into a hard failure. These tests pin BOTH modes and need no
-live Gazebo (a stub node reports zero services; no gz process is running in CI).
+``auto`` never yields the mock backend: it would serve invented data behind a
+real-looking API. ``GAZEBO_STRICT_BACKEND`` is accepted and ignored. No live
+Gazebo is needed (a stub node reports zero services).
 """
 
 import pytest
 
-from gazebo_mcp.bridge.config import GazeboBackend
 from gazebo_mcp.bridge.detection import GazeboDetector
 from gazebo_mcp.utils.exceptions import GazeboNotRunningError
 
@@ -42,14 +39,16 @@ def no_gazebo_detector(monkeypatch):
     return GazeboDetector(_NoGazeboNode())
 
 
-def test_fallback_to_mock_when_not_strict(monkeypatch, no_gazebo_detector):
+def test_no_gazebo_raises_with_variable_off(monkeypatch, no_gazebo_detector):
     monkeypatch.setenv("GAZEBO_STRICT_BACKEND", "0")
-    assert no_gazebo_detector.detect() is GazeboBackend.MOCK
+    with pytest.raises(GazeboNotRunningError):
+        no_gazebo_detector.detect()
 
 
-def test_fallback_to_mock_when_gate_unset(monkeypatch, no_gazebo_detector):
+def test_no_gazebo_raises_with_variable_unset(monkeypatch, no_gazebo_detector):
     monkeypatch.delenv("GAZEBO_STRICT_BACKEND", raising=False)
-    assert no_gazebo_detector.detect() is GazeboBackend.MOCK
+    with pytest.raises(GazeboNotRunningError, match="GAZEBO_BACKEND=mock"):
+        no_gazebo_detector.detect()
 
 
 @pytest.mark.parametrize("val", ["1", "true", "yes"])

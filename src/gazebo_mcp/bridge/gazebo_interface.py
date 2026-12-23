@@ -523,3 +523,68 @@ class GazeboInterface(ABC):
         raise NotImplementedError(
             f"param_set() not implemented for backend '{self.get_backend_name()}'"
         )
+
+    # --- Observation (v0.4.0) ---
+    # NON-abstract: the first two are built from the primitives above, the rest
+    # raise so that a backend without them says so.
+
+    async def get_world_stats(self, world: str = "default") -> dict[str, Any]:
+        """
+        World statistics: ``sim_time``, ``real_time``, ``iterations``, ``paused``,
+        ``rtf`` and ``step_size``. Keys a backend cannot provide are ``None``.
+        """
+        info = await self.get_world_properties(world)
+        return {
+            "sim_time": info.sim_time,
+            "real_time": None,
+            "iterations": None,
+            "paused": info.paused,
+            "rtf": None,
+            "step_size": None,
+        }
+
+    async def get_entity_states(self, world: str = "default") -> dict[str, dict]:
+        """Map every entity name to ``{"position": [x,y,z], "orientation": [x,y,z,w]}``."""
+        states = {}
+        for name in await self.list_entities(world):
+            pose = (await self.get_entity_state(name, world))["pose"]
+            states[name] = {
+                "position": list(pose["position"]),
+                "orientation": list(pose["orientation"]),
+            }
+        return states
+
+    async def get_contacts(
+        self, model: str | None = None, world: str = "default"
+    ) -> dict[str, Any]:
+        """
+        Current contacts, optionally of one model.
+
+        Returns:
+            ``{"contacts": [...], "topics": [...], "observed_at_iterations": int}``
+
+        Raises:
+            LookupError: No contact sensor topic matches.
+            WorldPausedError: The world is paused.
+        """
+        raise NotImplementedError(
+            f"get_contacts() not implemented for backend '{self.get_backend_name()}'"
+        )
+
+    async def step_with_contacts(self, steps: int, world: str = "default") -> dict[str, Any]:
+        """
+        Step the world and observe contacts during the step.
+
+        Returns:
+            ``{"step": <step result>, "contacts": [...], "topics": [...]}``;
+            ``topics`` is empty when there is no contact sensor.
+        """
+        raise NotImplementedError(
+            f"step_with_contacts() not implemented for backend '{self.get_backend_name()}'"
+        )
+
+    async def get_world_sdf(self, world: str = "default") -> str:
+        """SDF text of the running world."""
+        raise NotImplementedError(
+            f"get_world_sdf() not implemented for backend '{self.get_backend_name()}'"
+        )

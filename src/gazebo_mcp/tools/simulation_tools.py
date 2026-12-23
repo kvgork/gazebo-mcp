@@ -8,11 +8,12 @@ Provides functions for controlling simulation physics, time, and state:
 - Get simulation time
 """
 
-import re
-import subprocess
 from datetime import datetime
 
-from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.bridge import gz_cli
+from gazebo_mcp.tools._bridge_helper import backend_is_mock, get_bridge, use_real_gazebo
+from gazebo_mcp.tools._errors import fail
+from gazebo_mcp.tools._honesty import label_mock, label_on_mock, mock_only, unavailable
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboMCPError
 from gazebo_mcp.utils.logger import get_logger
@@ -30,13 +31,18 @@ __all__ = [
 
 _logger = get_logger("simulation_tools")
 
-# Simulation state tracking:
+# Last pause state requested through these tools; only the bridge-less mock
+# fallback of get_simulation_time reads it.
 _simulation_paused = False
 
+# The one world the mock backend lists.
+_MOCK_WORLD = "default"
 
+
+@label_on_mock
 def pause_simulation(
     timeout: float = 5.0,
-    world: str = "default"
+    world: str | None = None
 ) -> OperationResult:
     """
     Pause Gazebo physics simulation.
@@ -45,7 +51,7 @@ def pause_simulation(
 
     Args:
         timeout: Service call timeout (seconds)
-        world: Target world name (Modern Gazebo only, default: "default")
+        world: Target world name (Modern Gazebo only, default: the configured world)
 
     Returns:
         OperationResult with pause status
@@ -80,6 +86,9 @@ def pause_simulation(
                     error_code="PAUSE_FAILED",
                 )
         else:
+            r = unavailable("pause_simulation")
+            if r is not None:
+                return r
             # Mock pause:
             _simulation_paused = True
             _logger.warning("Mock pause - Gazebo not available")
@@ -103,9 +112,10 @@ def pause_simulation(
         )
 
 
+@label_on_mock
 def unpause_simulation(
     timeout: float = 5.0,
-    world: str = "default"
+    world: str | None = None
 ) -> OperationResult:
     """
     Unpause Gazebo physics simulation.
@@ -114,7 +124,7 @@ def unpause_simulation(
 
     Args:
         timeout: Service call timeout (seconds)
-        world: Target world name (Modern Gazebo only, default: "default")
+        world: Target world name (Modern Gazebo only, default: the configured world)
 
     Returns:
         OperationResult with unpause status
@@ -149,6 +159,9 @@ def unpause_simulation(
                     error_code="UNPAUSE_FAILED",
                 )
         else:
+            r = unavailable("unpause_simulation")
+            if r is not None:
+                return r
             # Mock unpause:
             _simulation_paused = False
             _logger.warning("Mock unpause - Gazebo not available")
@@ -174,9 +187,10 @@ def unpause_simulation(
         )
 
 
+@label_on_mock
 def reset_simulation(
     timeout: float = 10.0,
-    world: str = "default"
+    world: str | None = None
 ) -> OperationResult:
     """
     Reset Gazebo simulation to initial state.
@@ -190,7 +204,7 @@ def reset_simulation(
 
     Args:
         timeout: Service call timeout (seconds)
-        world: Target world name (Modern Gazebo only, default: "default")
+        world: Target world name (Modern Gazebo only, default: the configured world)
 
     Returns:
         OperationResult with reset status
@@ -226,6 +240,9 @@ def reset_simulation(
                     error_code="RESET_FAILED",
                 )
         else:
+            r = unavailable("reset_simulation")
+            if r is not None:
+                return r
             _logger.warning("Mock reset - Gazebo not available")
             return OperationResult(
                 success=True,
@@ -250,6 +267,7 @@ def reset_simulation(
         )
 
 
+@mock_only("use world_set_physics(rtf=...)")
 def set_simulation_speed(speed_factor: float) -> OperationResult:
     """
     Set simulation speed multiplier.
@@ -326,34 +344,18 @@ def get_simulation_time() -> OperationResult:
     """
     Get current simulation time.
 
-    When Gazebo is connected, reads from the /clock topic (subscribed lazily).
-    Falls back to zeroes when not connected.
-
     Returns:
-        OperationResult with simulation time data
+        OperationResult with the world's statistics, or a failure naming why they
+        cannot be read. A value the backend cannot report is None.
 
     Example:
         >>> result = get_simulation_time()
         >>> if result.success:
-        ...     sim_time = result.data["simulation_time"]
-        ...     real_time = result.data["real_time"]
-        ...     print(f"Simulation: {sim_time}s, Real: {real_time}s")
+        ...     print(f"Simulation: {result.data['simulation_time']}s")
     """
     try:
-        if use_real_gazebo():
-            bridge = get_bridge()
-            stats = bridge.get_simulation_stats()
-            return OperationResult(
-                success=True,
-                data={
-                    "simulation_time": stats["simulation_time"],
-                    "real_time": stats["real_time"],
-                    "paused": _simulation_paused,
-                    "iterations": stats.get("iterations", 0),
-                },
-            )
-        else:
-            return OperationResult(
+        if backend_is_mock() and not use_real_gazebo():
+            return label_mock(OperationResult(
                 success=True,
                 data={
                     "simulation_time": 0.0,
@@ -362,19 +364,23 @@ def get_simulation_time() -> OperationResult:
                     "iterations": 0,
                     "note": "Gazebo not running",
                 },
-            )
+            ))
 
-    except GazeboMCPError as e:
-        return OperationResult(
-            success=False, error=e.message, error_code=e.error_code, suggestions=e.suggestions
+        stats = get_bridge().get_simulation_stats()
+        result = OperationResult(
+            success=True,
+            data={
+                "simulation_time": stats["simulation_time"],
+                "real_time": stats["real_time"],
+                "paused": stats.get("paused"),
+                "iterations": stats.get("iterations"),
+            },
         )
+        return label_mock(result) if backend_is_mock() else result
+
     except Exception as e:
-        _logger.exception("Unexpected error getting time", error=str(e))
-        return OperationResult(
-            success=False,
-            error=f"Failed to get simulation time: {e}",
-            error_code="GET_TIME_ERROR",
-        )
+        _logger.warning("Failed to get simulation time", error=str(e))
+        return fail(e, "GET_TIME_ERROR")
 
 
 def get_simulation_status() -> OperationResult:
@@ -382,7 +388,9 @@ def get_simulation_status() -> OperationResult:
     Get overall simulation status.
 
     Returns:
-        OperationResult with complete simulation status
+        OperationResult with complete simulation status. With no reachable
+        simulator it succeeds with ``running`` and ``gazebo_connected`` False and
+        a ``reason``.
 
     Example:
         >>> result = get_simulation_status()
@@ -392,58 +400,80 @@ def get_simulation_status() -> OperationResult:
         ...     print(f"Paused: {status['paused']}")
         ...     print(f"Time: {status['simulation_time']}s")
     """
+    if not backend_is_mock():
+        return _real_status()
+
     try:
         if use_real_gazebo():
-            # Get time info:
             time_result = get_simulation_time()
+            if not time_result.success:
+                return time_result
 
-            return OperationResult(
+            return label_mock(OperationResult(
                 success=True,
                 data={
                     "running": True,
-                    "paused": _simulation_paused,
+                    "paused": time_result.data.get("paused", False),
                     "simulation_time": time_result.data.get("simulation_time", 0.0),
                     "real_time": time_result.data.get("real_time", 0.0),
                     "iterations": time_result.data.get("iterations", 0),
                     "gazebo_connected": True,
                 },
-            )
-        else:
-            return OperationResult(
-                success=True,
-                data={
-                    "running": False,
-                    "paused": False,
-                    "simulation_time": 0.0,
-                    "real_time": 0.0,
-                    "iterations": 0,
-                    "gazebo_connected": False,
-                    "note": "Gazebo not running",
-                },
-            )
+            ))
+        return label_mock(OperationResult(
+            success=True,
+            data={
+                "running": False,
+                "paused": False,
+                "simulation_time": 0.0,
+                "real_time": 0.0,
+                "iterations": 0,
+                "gazebo_connected": False,
+                "note": "Gazebo not running",
+            },
+        ))
 
-    except GazeboMCPError as e:
-        return OperationResult(
-            success=False, error=e.message, error_code=e.error_code, suggestions=e.suggestions
-        )
     except Exception as e:
         _logger.exception("Unexpected error getting status", error=str(e))
+        return fail(e, "GET_STATUS_ERROR")
+
+
+def _real_status() -> OperationResult:
+    """Status read from the simulator; unreadable means not connected."""
+    try:
+        stats = get_bridge().get_simulation_stats()
+    except Exception as e:
         return OperationResult(
-            success=False,
-            error=f"Failed to get simulation status: {e}",
-            error_code="GET_STATUS_ERROR",
+            success=True,
+            data={
+                "running": False,
+                "paused": None,
+                "simulation_time": None,
+                "real_time": None,
+                "iterations": None,
+                "gazebo_connected": False,
+                "reason": getattr(e, "error_code", None) or str(e),
+            },
         )
+    return OperationResult(
+        success=True,
+        data={
+            "running": True,
+            "paused": stats.get("paused"),
+            "simulation_time": stats.get("simulation_time"),
+            "real_time": stats.get("real_time"),
+            "iterations": stats.get("iterations"),
+            "gazebo_connected": True,
+        },
+    )
 
 
 def list_worlds() -> OperationResult:
     """
     List all active Gazebo worlds.
 
-    Discovers running worlds by inspecting the service graph via gz/ign CLI.
-    Falls back to ["default"] when Gazebo is not connected.
-
     Returns:
-        OperationResult with list of world names
+        OperationResult with list of world names; empty when none is running.
 
     Example:
         >>> result = list_worlds()
@@ -451,57 +481,27 @@ def list_worlds() -> OperationResult:
         ...     print(world)
     """
     try:
-        if use_real_gazebo():
-            worlds = _discover_worlds()
-            return OperationResult(
-                success=True,
-                data={"worlds": worlds, "count": len(worlds)},
-            )
-        else:
-            return OperationResult(
-                success=True,
-                data={"worlds": ["default"], "count": 1, "note": "Gazebo not running"},
-            )
+        if backend_is_mock():
+            if use_real_gazebo():
+                worlds = _discover_worlds()
+                data = {"worlds": worlds, "count": len(worlds)}
+            else:
+                data = {"worlds": [_MOCK_WORLD], "count": 1, "note": "Gazebo not running"}
+            return label_mock(OperationResult(success=True, data=data))
 
-    except GazeboMCPError as e:
-        return OperationResult(
-            success=False, error=e.message, error_code=e.error_code, suggestions=e.suggestions
-        )
+        worlds = _discover_worlds()
+        data = {"worlds": worlds, "count": len(worlds)}
+        if not worlds and gz_cli.gz_bin() is None:
+            data["note"] = "The 'gz' command was not found, so no world can be discovered"
+        return OperationResult(success=True, data=data)
+
     except Exception as e:
         _logger.exception("Unexpected error listing worlds", error=str(e))
-        return OperationResult(
-            success=False,
-            error=f"Failed to list worlds: {e}",
-            error_code="LIST_WORLDS_ERROR",
-        )
+        return fail(e, "LIST_WORLDS_ERROR")
 
 
 def _discover_worlds() -> list[str]:
-    """
-    Discover active Gazebo worlds by parsing the service list.
-
-    Tries gz CLI (Garden/Harmonic) then ign CLI (Fortress/older).
-    Extracts world names from service paths like /world/{name}/control.
-    """
-    for cli in ["gz", "ign"]:
-        try:
-            result = subprocess.run(
-                [cli, "service", "--list"],
-                capture_output=True,
-                text=True,
-                timeout=3.0,
-            )
-            if result.returncode == 0 and result.stdout.strip():
-                worlds = sorted(set(re.findall(r"/world/([^/\s]+)/control", result.stdout)))
-                if worlds:
-                    return worlds
-        except FileNotFoundError:
-            continue
-        except subprocess.TimeoutExpired:
-            _logger.warning(f"Timeout listing services via {cli}")
-            continue
-        except Exception as e:
-            _logger.warning(f"Error listing worlds via {cli}: {e}")
-            continue
-
-    return ["default"]
+    """Running worlds according to ``gz``; the mock backend has its fixed one."""
+    if backend_is_mock():
+        return [_MOCK_WORLD]
+    return gz_cli.list_worlds()

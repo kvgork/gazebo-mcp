@@ -18,17 +18,17 @@ from gazebo_mcp.utils import OperationResult
 
 def pause_simulation_wrapper(timeout: float = 5.0) -> OperationResult:
     """Wrapper for pause_simulation."""
-    return simulation_tools.pause_simulation(timeout=timeout, world="default")
+    return simulation_tools.pause_simulation(timeout=timeout)
 
 
 def unpause_simulation_wrapper(timeout: float = 5.0) -> OperationResult:
     """Wrapper for unpause_simulation."""
-    return simulation_tools.unpause_simulation(timeout=timeout, world="default")
+    return simulation_tools.unpause_simulation(timeout=timeout)
 
 
 def reset_simulation_wrapper(timeout: float = 10.0) -> OperationResult:
     """Wrapper for reset_simulation."""
-    return simulation_tools.reset_simulation(timeout=timeout, world="default")
+    return simulation_tools.reset_simulation(timeout=timeout)
 
 
 def get_tools() -> list[MCPTool]:
@@ -102,7 +102,8 @@ def get_tools() -> list[MCPTool]:
             description=(
                 "Set simulation speed multiplier.\n\n"
                 "1.0 = real-time, < 1.0 = slower, > 1.0 = faster.\n"
-                "Provides instructions for manual setting.\n\n"
+                "Mock backend only: a real backend returns NOT_IMPLEMENTED "
+                "(use world_set_physics).\n\n"
                 "Args:\n"
                 "  speed_factor: Speed multiplier (required)\n\n"
                 "Examples:\n"
@@ -153,8 +154,8 @@ def get_tools() -> list[MCPTool]:
             name="gazebo_list_worlds",
             description=(
                 "List all active Gazebo worlds.\n\n"
-                "Discovers running worlds by inspecting the gz/ign service graph.\n"
-                "Returns ['default'] when Gazebo is not running.\n\n"
+                "Discovers running worlds through the gz command-line tool.\n"
+                "Returns an empty list when Gazebo is not running.\n\n"
                 "Example: gazebo_list_worlds()"
             ),
             parameters={

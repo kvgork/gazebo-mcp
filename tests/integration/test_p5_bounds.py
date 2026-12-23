@@ -653,9 +653,9 @@ def test_delete_entity_failure_keeps_the_slot():
         )
         assert bridge._wrench_registry.active() == 1
 
-        from gazebo_mcp.utils.exceptions import ModelDeleteError
+        from gazebo_mcp.utils.exceptions import ModelNotFoundError
 
-        with pytest.raises(ModelDeleteError):
+        with pytest.raises(ModelNotFoundError):
             bridge.delete_entity("never_spawned")
         # e1's slot is untouched by the unrelated failed delete.
         assert bridge._wrench_registry.active() == 1

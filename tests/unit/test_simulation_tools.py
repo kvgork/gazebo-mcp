@@ -406,12 +406,12 @@ class TestGetSimulationStatus:
         assert result.data["iterations"] == 123456
 
     def test_get_simulation_status_respects_paused_state(self):
-        """Test status reflects paused state."""
-        simulation_tools._simulation_paused = True
-
+        """Test status reflects the paused state the backend reports."""
         with patch.object(simulation_tools, 'use_real_gazebo', return_value=True):
             mock_time_result = Mock()
-            mock_time_result.data = {"simulation_time": 10.0, "real_time": 10.0, "iterations": 1000}
+            mock_time_result.data = {
+                "simulation_time": 10.0, "real_time": 10.0, "iterations": 1000, "paused": True,
+            }
 
             with patch.object(simulation_tools, 'get_simulation_time', return_value=mock_time_result):
                 result = simulation_tools.get_simulation_status()
@@ -585,18 +585,13 @@ class TestListWorlds:
 
         assert worlds == ["default"]
 
-    def test_discover_worlds_parses_gz_output(self):
-        """Test _discover_worlds parses world names from gz service list output."""
-        mock_output = "/world/my_world/control\n/world/my_world/create\n/world/other/control\n"
-        mock_result = Mock()
-        mock_result.returncode = 0
-        mock_result.stdout = mock_output
-
-        with patch('subprocess.run', return_value=mock_result):
+    def test_discover_worlds_real_backend_uses_gz_cli(self, monkeypatch):
+        """On a real backend the worlds are exactly what gz reports."""
+        monkeypatch.setenv("GAZEBO_BACKEND", "modern")
+        with patch.object(simulation_tools.gz_cli, 'list_worlds', return_value=["my_world", "other"]):
             worlds = simulation_tools._discover_worlds()
 
-        assert "my_world" in worlds
-        assert "other" in worlds
+        assert worlds == ["my_world", "other"]
 
     def test_list_worlds_handles_exception(self):
         """Test list_worlds returns error on unexpected exception."""

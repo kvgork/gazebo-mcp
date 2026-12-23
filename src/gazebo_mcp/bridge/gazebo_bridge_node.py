@@ -16,7 +16,6 @@ import asyncio
 import concurrent.futures
 import queue
 import threading
-import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -31,7 +30,7 @@ from ..utils.actuation_bounds import (
 )
 from ..utils.exceptions import (
     ActuationBoundsExceeded,
-    GazeboNotRunningError,
+    GazeboMCPError,
     GazeboTimeoutError,
     ModelDeleteError,
     ModelNotFoundError,
@@ -107,6 +106,8 @@ class GazeboBridgeNode:
         self.node = ros2_node
         self.logger = get_logger("gazebo_bridge")
         self.world = world  # Default world for operations
+        # Set by world_start/world_stop on the mock backend (see _bridge_helper).
+        self.active_world: str | None = None
 
         # Adapter pattern (Phase 1B refactor):
         if adapter is not None:
@@ -158,10 +159,6 @@ class GazeboBridgeNode:
             daemon=True,
         )
         self._async_thread.start()
-
-        # Simulation stats cache (populated lazily via /clock subscription)
-        self._sim_time_sec: float = 0.0
-        self._clock_sub_started: bool = False
 
         # Legacy service clients (DEPRECATED - kept for gradual migration):
         # These will be removed in Phase 3
@@ -414,7 +411,7 @@ class GazeboBridgeNode:
                     raise ModelSpawnError(name, "Adapter returned False")
 
             except Exception as e:
-                if isinstance(e, (ModelSpawnError, GazeboTimeoutError, GazeboNotRunningError)):
+                if isinstance(e, GazeboMCPError):
                     raise
                 raise ModelSpawnError(name, f"Adapter call failed: {e}") from e
 
@@ -438,6 +435,7 @@ class GazeboBridgeNode:
             True if deletion successful
 
         Raises:
+            ModelNotFoundError: If the entity does not exist
             ModelDeleteError: If deletion fails
             GazeboTimeoutError: If service call times out
             GazeboNotRunningError: If Gazebo is not running
@@ -479,7 +477,7 @@ class GazeboBridgeNode:
                     raise ModelDeleteError(name, "Adapter returned False")
 
             except Exception as e:
-                if isinstance(e, (ModelDeleteError, GazeboTimeoutError, GazeboNotRunningError)):
+                if isinstance(e, GazeboMCPError):
                     raise
                 raise ModelDeleteError(name, f"Adapter call failed: {e}") from e
 
@@ -571,7 +569,7 @@ class GazeboBridgeNode:
                     )
 
             except Exception as e:
-                if isinstance(e, (ModelNotFoundError, GazeboTimeoutError, ROS2ServiceError, GazeboNotRunningError)):
+                if isinstance(e, GazeboMCPError):
                     raise
                 raise ROS2ServiceError(
                     "/gazebo/set_entity_state",
@@ -640,6 +638,9 @@ class GazeboBridgeNode:
                         )
                         models.append(model)
                     except Exception as e:
+                        # Only "it is gone" may be papered over.
+                        if isinstance(e, GazeboMCPError) and not isinstance(e, ModelNotFoundError):
+                            raise
                         self.logger.warning(
                             f"Failed to get state for entity '{name}'",
                             error=str(e)
@@ -656,7 +657,7 @@ class GazeboBridgeNode:
                 return models
 
             except Exception as e:
-                if isinstance(e, (GazeboNotRunningError, GazeboTimeoutError)):
+                if isinstance(e, GazeboMCPError):
                     raise
                 raise GazeboTimeoutError("get_model_list", timeout) from e
 
@@ -705,13 +706,10 @@ class GazeboBridgeNode:
 
         except ModelNotFoundError:
             return None
+        except GazeboMCPError:
+            raise
         except Exception as e:
-            self.logger.warning(
-                "Failed to get model state",
-                model=name,
-                error=str(e)
-            )
-            return None
+            raise ROS2ServiceError("get_model_state", f"Adapter call failed: {e}") from e
 
     # Physics control:
 
@@ -745,6 +743,8 @@ class GazeboBridgeNode:
             if success:
                 self.logger.info("Paused physics", world=world)
             return success
+        except GazeboMCPError:
+            raise
         except Exception as e:
             self.logger.error("Failed to pause physics", error=str(e))
             return False
@@ -779,6 +779,8 @@ class GazeboBridgeNode:
             if success:
                 self.logger.info("Unpaused physics", world=world)
             return success
+        except GazeboMCPError:
+            raise
         except Exception as e:
             self.logger.error("Failed to unpause physics", error=str(e))
             return False
@@ -815,6 +817,8 @@ class GazeboBridgeNode:
             if success:
                 self.logger.info("Reset simulation", world=world)
             return success
+        except GazeboMCPError:
+            raise
         except Exception as e:
             self.logger.error("Failed to reset simulation", error=str(e))
             return False
@@ -849,6 +853,8 @@ class GazeboBridgeNode:
             if success:
                 self.logger.info("Reset world", world=world)
             return success
+        except GazeboMCPError:
+            raise
         except Exception as e:
             self.logger.error("Failed to reset world", error=str(e))
             return False
@@ -953,32 +959,21 @@ class GazeboBridgeNode:
 
     def get_simulation_stats(self) -> dict[str, Any]:
         """
-        Get live simulation time stats from /clock.
-
-        Subscribes to the ROS2 /clock topic on the first call and caches
-        the latest sim time. Falls back to zeroes if /clock is unavailable.
+        Get the current statistics of this bridge's world.
 
         Returns:
-            Dict with simulation_time, real_time, paused, iterations
+            Dict with simulation_time, real_time, paused, iterations; a value
+            the backend cannot report is None.
+
+        Raises:
+            GazeboMCPError: If the backend cannot be reached. Nothing is made up.
         """
-        if not self._clock_sub_started:
-            self._clock_sub_started = True
-            try:
-                from rosgraph_msgs.msg import Clock
-
-                def _clock_cb(msg):
-                    self._sim_time_sec = msg.clock.sec + msg.clock.nanosec * 1e-9
-
-                self.node.create_subscription(Clock, "/clock", _clock_cb, 10)
-                self.logger.debug("Subscribed to /clock for simulation time")
-            except Exception as e:
-                self.logger.warning(f"Could not subscribe to /clock: {e}")
-
+        stats = self._run_async(self.get_world_stats(world=self.world))
         return {
-            "simulation_time": self._sim_time_sec,
-            "real_time": time.time(),
-            "paused": False,
-            "iterations": 0,
+            "simulation_time": stats.get("sim_time"),
+            "real_time": stats.get("real_time"),
+            "paused": stats.get("paused"),
+            "iterations": stats.get("iterations"),
         }
 
     # Force/wrench application:
@@ -1029,6 +1024,8 @@ class GazeboBridgeNode:
                     world=world,
                 )
             )
+        except GazeboMCPError:
+            raise
         except Exception as e:
             self.logger.error("Failed to apply wrench", model=model_name, error=str(e))
             return False
@@ -1053,11 +1050,76 @@ class GazeboBridgeNode:
                 physics — see ``mock_adapter.step`` for the contract.
 
         Returns:
-            Dict with at least 'sim_time' and 'steps'.
+            Dict with 'sim_time', 'steps', 'paused' and 'iterations'; 'sim_time'
+            and 'iterations' are None when the backend cannot report them.
         """
         if world is None:
             world = self.world
-        return await self.adapter.step(steps=steps, world=world, progress_cb=progress_cb)
+        result = await self.adapter.step(steps=steps, world=world, progress_cb=progress_cb)
+        return await self._complete_step(result, world)
+
+    async def _complete_step(
+        self, result: dict[str, Any], world: str
+    ) -> dict[str, Any]:
+        """Fill ``sim_time``/``iterations`` of a step result from the world stats.
+
+        After a step neither can be zero, so a zero is a placeholder, not a reading.
+        """
+        keys = ("sim_time", "iterations")
+        if all(key in result for key in keys):
+            return result
+        try:
+            stats = await self.get_world_stats(world=world)
+        except Exception as e:  # the step itself succeeded
+            self.logger.warning("No world stats after step", error=str(e))
+            stats = {}
+        return {
+            **result,
+            **{key: result.get(key) or stats.get(key) or None for key in keys},
+        }
+
+    # World observation and control (None -> self.world):
+
+    async def get_world_stats(self, world: str | None = None) -> dict[str, Any]:
+        """Sim time, real time, iterations, paused, rtf and step size."""
+        stats = await self.adapter.get_world_stats(world=world or self.world)
+        # Adapters without a clock report 0.0 and no iteration count.
+        if stats.get("iterations") is None and stats.get("sim_time") == 0:
+            stats = {**stats, "sim_time": None}
+        return stats
+
+    async def get_entity_states(self, world: str | None = None) -> dict[str, dict]:
+        """Pose of every entity: name -> {"position", "orientation"}."""
+        return await self.adapter.get_entity_states(world=world or self.world)
+
+    async def get_contacts(
+        self, model: str | None = None, world: str | None = None
+    ) -> dict[str, Any]:
+        """Current contacts, optionally only those of ``model``."""
+        return await self.adapter.get_contacts(model=model, world=world or self.world)
+
+    async def step_with_contacts(
+        self, steps: int, world: str | None = None
+    ) -> dict[str, Any]:
+        """Step and report the contacts seen during the step."""
+        world = world or self.world
+        result = await self.adapter.step_with_contacts(steps, world=world)
+        return {**result, "step": await self._complete_step(result["step"], world)}
+
+    async def get_world_sdf(self, world: str | None = None) -> str:
+        """SDF description of the running world."""
+        return await self.adapter.get_world_sdf(world=world or self.world)
+
+    async def pause(self, world: str | None = None) -> bool:
+        return await self.adapter.pause_simulation(world=world or self.world)
+
+    async def resume(self, world: str | None = None) -> bool:
+        return await self.adapter.unpause_simulation(world=world or self.world)
+
+    async def reset(self, models_only: bool = False, world: str | None = None) -> bool:
+        """Reset the world; ``models_only`` keeps the simulation clock."""
+        reset = self.adapter.reset_world if models_only else self.adapter.reset_simulation
+        return await reset(world=world or self.world)
 
     async def set_physics(
         self,
@@ -1337,6 +1399,7 @@ class GazeboBridgeNode:
         resolution: str = "640x480",
         quality: int = 60,
         world: str | None = None,
+        step: int = 0,
     ) -> dict[str, Any]:
         """
         Get a single encoded image from the camera at ``topic`` (async passthrough).
@@ -1346,6 +1409,7 @@ class GazeboBridgeNode:
             resolution: Target resolution "WxH" (each dim capped)
             quality: Encoding quality hint (0-100)
             world: Target world name (default: self.world)
+            step: Steps to advance while capturing (0 = plain read)
 
         Returns:
             Dict with {"data": bytes, "format", "width", "height"}.
@@ -1355,8 +1419,10 @@ class GazeboBridgeNode:
         """
         if world is None:
             world = self.world
+        # Only modern and mock take ``step``.
+        extra = {"step": step} if step else {}
         return await self.adapter.sensor_camera_image(
-            topic=topic, resolution=resolution, quality=quality, world=world
+            topic=topic, resolution=resolution, quality=quality, world=world, **extra
         )
 
     async def param_list(self, world: str | None = None) -> list[str]:

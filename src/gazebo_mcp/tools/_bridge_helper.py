@@ -11,7 +11,7 @@ import contextvars
 
 from gazebo_mcp.bridge import ConnectionManager, GazeboBridgeNode
 from gazebo_mcp.bridge.config import GazeboBackend, GazeboConfig
-from gazebo_mcp.utils.exceptions import ROS2NotConnectedError
+from gazebo_mcp.utils.exceptions import GazeboMCPError, ROS2NotConnectedError
 from gazebo_mcp.utils.logger import get_logger
 
 _connection_manager: ConnectionManager | None = None
@@ -64,6 +64,7 @@ def get_bridge() -> GazeboBridgeNode:
 
     Raises:
         ROS2NotConnectedError: If a real ROS2 connection is required but fails.
+        GazeboNotRunningError: If ``GAZEBO_BACKEND=auto`` finds no Gazebo.
     """
     global _connection_manager, _bridge_node
 
@@ -94,11 +95,18 @@ def get_bridge() -> GazeboBridgeNode:
             _connection_manager.connect(timeout=10.0)
             _logger.info("Connected to ROS2")
 
-        _bridge_node = GazeboBridgeNode(_connection_manager.get_node())
+        config = GazeboConfig.from_environment()
+        _bridge_node = GazeboBridgeNode(
+            _connection_manager.get_node(),
+            config=config,
+            world=get_active_world() or config.world_name,
+        )
         _logger.info("Created Gazebo bridge node")
 
         return _bridge_node
 
+    except GazeboMCPError:
+        raise  # e.g. GAZEBO_NOT_RUNNING from auto detection keeps its own code
     except Exception as e:
         _logger.error("Failed to create bridge", error=str(e))
         raise ROS2NotConnectedError(f"Failed to connect to ROS2/Gazebo: {e}") from e
@@ -168,14 +176,58 @@ def build_fresh_bridge() -> GazeboBridgeNode:
     # down without touching the process singleton's connection.
     manager = ConnectionManager()
     manager.connect(timeout=10.0)
-    bridge = GazeboBridgeNode(manager.get_node())
+    config = GazeboConfig.from_environment()
+    bridge = GazeboBridgeNode(
+        manager.get_node(), config=config, world=get_active_world() or config.world_name
+    )
     # Stash the owning manager on the bridge so the session can disconnect it.
     bridge._owning_connection_manager = manager  # type: ignore[attr-defined]
     return bridge
 
 
+def get_active_world() -> str | None:
+    """The world chosen by ``world_start``, or ``None``.
+
+    Mock: kept on the current bridge, so HTTP sessions do not share it. Real: the
+    world of the Gazebo this server runs. Never blocks on a start in progress.
+    """
+    if backend_is_mock():
+        return get_bridge().active_world
+    try:
+        from gazebo_mcp.bridge import gz_process
+    except ImportError:
+        return None
+    handle = gz_process.get_process_manager().handle
+    return None if handle is None else handle.world
+
+
+def set_active_world(name: str | None) -> None:
+    """Make ``name`` the default world; ``None`` returns to the configured one."""
+    if backend_is_mock():
+        get_bridge().active_world = name
+    elif _bridge_node is not None:
+        _bridge_node.world = name or GazeboConfig.from_environment().world_name
+
+
+def resolve_world(world: str | None = None) -> str:
+    """The explicit ``world``, else the active one, else the configured one."""
+    return world or get_active_world() or GazeboConfig.from_environment().world_name
+
+
+def is_managed_world(world: str) -> bool:
+    """Whether this server may change ``world`` without asking (always on mock)."""
+    if backend_is_mock():
+        return True
+    from gazebo_mcp.bridge import gz_process
+
+    return gz_process.get_process_manager().is_managed(world)
+
+
 def use_real_gazebo() -> bool:
-    """Check if we should use real Gazebo or mock data."""
+    """Whether a bridge object could be created (true for the mock backend too).
+
+    It says nothing about a running simulator.
+    """
     try:
         get_bridge()
         return True

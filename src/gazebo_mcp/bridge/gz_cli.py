@@ -14,7 +14,11 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
+import time
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from typing import IO
 
 _RESET_KINDS = ("all", "model_only", "time_only")
 _STRINGMSG_PREFIX = 'data: "'
@@ -80,6 +84,12 @@ def _read_topic(topic: str, timeout: float) -> dict | None:
 def _seconds(stamp: dict) -> float:
     # proto3 JSON omits zero fields and writes 64-bit integers as strings.
     return int(stamp.get("sec", 0)) + int(stamp.get("nsec", 0)) * 1e-9
+
+
+def message_stamp(obj: dict) -> float | None:
+    """Sim time of a message's ``header.stamp``; ``None`` when it has no header."""
+    header = obj.get("header")
+    return None if header is None else _seconds(header.get("stamp", {}))
 
 
 def parse_world_stats(obj: dict) -> dict:
@@ -251,33 +261,72 @@ def parse_contacts(obj: dict) -> list[dict]:
 # Subscriptions and images.
 
 
-def open_subscription(topic: str) -> subprocess.Popen | None:
-    """Start a one-message subscription; finish it with :func:`collect_subscription`."""
+@dataclass
+class Subscription:
+    """A running ``gz topic -e`` and the file it streams into."""
+
+    proc: subprocess.Popen
+    output: IO[bytes]
+    failed: bool = False  # the child exited by itself, so silence proves nothing
+
+
+def open_subscription(topic: str) -> Subscription | None:
+    """
+    Subscribe to ``topic``; finish with :func:`collect_subscription`.
+
+    Output goes to a temporary file: a pipe would fill and block the child.
+    ``None`` when there is no ``gz``.
+    """
     binary = gz_bin()
     if binary is None:
         return None
+    output = tempfile.TemporaryFile()
     try:
-        return subprocess.Popen(
-            [binary, "topic", "-e", "-n", "1", "--json-output", "-t", topic],
+        proc = subprocess.Popen(
+            [binary, "topic", "-e", "--json-output", "-t", topic],
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
+            stdout=output,
             stderr=subprocess.DEVNULL,
-            text=True,
-            errors="replace",
         )
     except (FileNotFoundError, PermissionError):
+        output.close()
         return None
+    except BaseException:
+        output.close()
+        raise
+    return Subscription(proc, output)
 
 
-def collect_subscription(proc: subprocess.Popen, timeout: float) -> dict | None:
-    """The message received by ``proc``; on timeout the child is killed and reaped."""
+def close_subscription(handle: Subscription) -> None:
+    """Kill and reap the child if it still runs, and drop its output. Safe to repeat."""
     try:
-        output, _ = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.communicate()
-        return None
-    return parse_last_json_object(output)
+        if handle.proc.poll() is None:
+            handle.proc.kill()
+        handle.proc.wait()
+    finally:
+        handle.output.close()
+
+
+def collect_subscription(handle: Subscription, settle: float = 0.2) -> dict | None:
+    """
+    Wait ``settle`` seconds, stop the child and return the last complete message.
+
+    ``None`` when nothing arrived; ``handle.failed`` tells whether the child
+    had exited by itself.
+    """
+    try:
+        time.sleep(settle)
+        handle.failed = handle.proc.poll() is not None
+        handle.proc.terminate()
+        try:
+            handle.proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            handle.proc.kill()
+            handle.proc.wait()
+        handle.output.seek(0)
+        return parse_last_json_object(handle.output.read().decode("utf-8", errors="replace"))
+    finally:
+        close_subscription(handle)
 
 
 def decode_image(obj: dict) -> dict:

@@ -256,10 +256,24 @@ class StepIncompleteError(GazeboError):
         super().__init__(
             message=(
                 f"Step incomplete: {iterations_reached} of {steps} iterations reached "
-                "before the deadline"
+                "before the deadline; the remaining steps may still execute"
             ),
             error_code="STEP_INCOMPLETE",
             suggestions=["Request fewer steps and check system load"]
+        )
+
+
+class NoContactSensorsError(GazeboMCPError, LookupError):
+    """No contact sensor topic matches, so contacts cannot be observed."""
+
+    def __init__(self, world: str, model: str | None = None):
+        target = f"model '{model}' in world '{world}'" if model else f"world '{world}'"
+        super().__init__(
+            message=f"No contact sensor topic found for {target}",
+            error_code="NO_CONTACT_SENSORS",
+            suggestions=[
+                "Add a contact sensor to the link and gz-sim-contact-system to the world"
+            ]
         )
 
 
