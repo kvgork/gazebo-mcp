@@ -28,7 +28,8 @@ READY_POLL_S = 0.25
 BRIDGE_SETTLE_S = 1.0
 _LOG_TAIL_LINES = 20
 
-_SUPERVISOR_MODULE = "gazebo_mcp.bridge.gz_supervisor"
+# Run by path: ``-m`` would import the whole bridge package first.
+_SUPERVISOR_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gz_supervisor.py")
 
 # system name -> (plugin filename slug, what its absence disables)
 _SYSTEMS = {
@@ -211,14 +212,16 @@ def _spawn(command: list[str], env: dict[str, str]) -> _Supervised:
     fd, log_path = tempfile.mkstemp(prefix="gz_mcp_", suffix=".log")
     os.close(fd)
     try:
-        process = subprocess.Popen(
-            [sys.executable, "-m", _SUPERVISOR_MODULE, "--log", log_path, "--", *command],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            env=env,
-        )
+        # The supervisor's own errors go to the log, so a failed start has a cause.
+        with open(log_path, "ab") as log:
+            process = subprocess.Popen(
+                [sys.executable, "-I", _SUPERVISOR_PATH, "--log", log_path, "--", *command],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=log,
+                start_new_session=True,
+                env=env,
+            )
     except (FileNotFoundError, PermissionError) as exc:
         _unlink(log_path)
         raise GzStartError("WORLD_START_FAILED", f"cannot start the supervisor: {exc}") from exc

@@ -26,11 +26,17 @@ SLEEPER = textwrap.dedent("""
     os.replace(sys.argv[1] + ".tmp", sys.argv[1])
     time.sleep(60)
 """)
-STUBBORN = (
-    "import signal\n"
-    "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
-    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" + SLEEPER
-)
+# Survives SIGINT and SIGTERM, noting each in argv[1] + ".signals".
+STUBBORN = textwrap.dedent("""
+    import signal, sys
+
+    def note(signum, frame):
+        with open(sys.argv[1] + ".signals", "a") as f:
+            f.write(signal.Signals(signum).name + chr(10))
+
+    signal.signal(signal.SIGINT, note)
+    signal.signal(signal.SIGTERM, note)
+""") + SLEEPER
 # Leaves a sleeping grandchild behind and exits.
 ORPHANER = textwrap.dedent("""
     import subprocess, sys, time, os
@@ -52,11 +58,6 @@ ALL_PLUGINS = "".join(
         ("apply-link-wrench", "ApplyLinkWrench"),
     )
 )
-
-
-@pytest.fixture(autouse=True)
-def _importable_in_children(monkeypatch):
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(SRC), os.environ.get("PYTHONPATH", "")]))
 
 
 def write_world(tmp_path, body="", name="dummy"):
@@ -222,7 +223,7 @@ def supervise(tmp_path):
 
     def start(*command):
         process = subprocess.Popen(
-            [sys.executable, "-m", "gazebo_mcp.bridge.gz_supervisor",
+            [sys.executable, "-I", gz_process._SUPERVISOR_PATH,
              "--log", str(tmp_path / "sup.log"), "--", *command],
             stdin=subprocess.PIPE,
             start_new_session=True,
@@ -269,6 +270,12 @@ def test_supervisor_cleans_up_what_the_child_left(tmp_path, supervise):
     grandchild = read_pid(pidfile)
     assert supervisor.wait(timeout=10) == 3
     assert wait_for(lambda: gone(grandchild), 8)
+
+
+def test_default_grace_periods():
+    from gazebo_mcp.bridge import gz_supervisor
+
+    assert (gz_supervisor.SIGINT_WAIT_S, gz_supervisor.SIGTERM_WAIT_S) == (5.0, 3.0)
 
 
 # -- manager -----------------------------------------------------------------
@@ -321,6 +328,7 @@ def test_start_and_stop(tmp_path, make_manager):
     }
     assert group_gone(handle.pgid) and gone(child)
     assert manager.handle is None
+    assert not manager.is_managed("dummy")
     assert manager.stop()["stopped"] is False
 
 
@@ -398,12 +406,74 @@ def test_empty_recording_reports_zero_bytes(tmp_path, make_manager):
     assert result["tlog_bytes"] == 0
 
 
-def test_stubborn_child_is_killed_and_reported(tmp_path, make_manager):
+def _replace_supervisor(tmp_path, monkeypatch, body):
+    path = tmp_path / "supervisor.py"
+    path.write_text(body)
+    monkeypatch.setattr(gz_process, "_SUPERVISOR_PATH", str(path))
+
+
+def test_stubborn_child_is_killed_and_reported(tmp_path, monkeypatch, make_manager):
+    # The real supervisor with shorter grace periods: only the order matters here.
+    _replace_supervisor(tmp_path, monkeypatch, textwrap.dedent(f"""
+        import importlib.util, sys
+        spec = importlib.util.spec_from_file_location("sup", {gz_process._SUPERVISOR_PATH!r})
+        sup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sup)
+        sup.SIGINT_WAIT_S = sup.SIGTERM_WAIT_S = 0.3
+        sys.exit(sup.main(sys.argv[1:]))
+    """))
     manager = make_manager(script=STUBBORN)
     handle = manager.start(write_world(tmp_path), ready_timeout=15)
     child = read_pid(manager.pidfile)
     assert manager.stop()["forced"] is True
     assert wait_for(lambda: gone(child) and group_gone(handle.pgid), 8)
+    signals = Path(f"{manager.pidfile}.signals").read_text().split()
+    assert signals == ["SIGINT", "SIGTERM"]
+
+
+def test_supervisor_that_cannot_start_says_why(tmp_path, monkeypatch, make_manager):
+    _replace_supervisor(tmp_path, monkeypatch, "raise RuntimeError('supervisor broke here')\n")
+    manager = make_manager()
+    with pytest.raises(GzStartError) as error:
+        manager.start(write_world(tmp_path), ready_timeout=15)
+    assert error.value.code == "WORLD_START_FAILED"
+    assert "supervisor broke here" in str(error.value)
+
+
+def test_supervisor_start_imports_nothing_from_the_package(tmp_path, monkeypatch, make_manager):
+    launches = []
+    real_popen = subprocess.Popen
+
+    def record(argv, **kwargs):
+        launches.append(argv)
+        return real_popen(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", record)
+    manager = make_manager()
+    manager.start(write_world(tmp_path), ready_timeout=15)
+    manager.stop()
+    monkeypatch.setattr(subprocess, "Popen", real_popen)
+
+    # The manager's own launch line, with a command that ends at once.
+    head = launches[0][: launches[0].index("--log")]
+    imports = tmp_path / "importtime.txt"
+    with open(imports, "w") as stderr:
+        supervisor = subprocess.Popen(
+            [head[0], "-X", "importtime", *head[1:],
+             "--log", str(tmp_path / "s.log"), "--", sys.executable, "-c", "pass"],
+            stdin=subprocess.PIPE,  # held open, or the supervisor stops the command
+            stderr=stderr,
+            start_new_session=True,
+        )
+        try:
+            assert supervisor.wait(timeout=30) == 0
+        finally:
+            supervisor.stdin.close()
+            supervisor.wait(timeout=10)
+    report = imports.read_text()
+    assert "import time:" in report and "subprocess" in report
+    assert "gazebo_mcp" not in report
+    assert "rclpy" not in report
 
 
 def test_killed_supervisor_clears_the_handle_and_its_group(tmp_path, make_manager):
@@ -422,7 +492,8 @@ def _fake_bridge(tmp_path, body):
     return str(path)
 
 
-def test_bridge_runs_and_stops_with_the_world(tmp_path, make_manager):
+def test_bridge_runs_and_stops_with_the_world(tmp_path, monkeypatch, make_manager):
+    monkeypatch.setattr(gz_process, "BRIDGE_SETTLE_S", 0.1)  # this bridge stays up
     binary = _fake_bridge(tmp_path, "import time; time.sleep(60)")
     manager = make_manager(bridge_bin=lambda: binary)
     handle = manager.start(write_world(tmp_path), ready_timeout=15)
@@ -475,10 +546,12 @@ def test_parent_death_takes_the_world_down(tmp_path):
         print(manager.handle.pid, open(pidfile).read(), flush=True)
         time.sleep(60)
     """))
+    path = os.pathsep.join([str(SRC), os.environ.get("PYTHONPATH", "")])
     parent = subprocess.Popen(
         [sys.executable, str(driver), write_world(tmp_path), str(pidfile), SLEEPER],
         stdout=subprocess.PIPE,
         text=True,
+        env={**os.environ, "PYTHONPATH": path},
     )
     pids = []
     try:

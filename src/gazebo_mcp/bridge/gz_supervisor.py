@@ -1,6 +1,8 @@
 """Run one command and guarantee its process group dies with whoever started us.
 
-``python -m gazebo_mcp.bridge.gz_supervisor --log <file> -- <command...>``
+``python -I .../gz_supervisor.py --log <file> -- <command...>``
+
+Run by file path, so that starting it imports nothing from the package.
 
 The starter holds the write end of our stdin pipe. When that end closes (the
 starter asked us to stop, or died in any way, SIGKILL included) or we get
