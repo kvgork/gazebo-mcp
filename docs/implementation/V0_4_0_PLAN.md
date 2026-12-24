@@ -439,6 +439,32 @@ tools/_errors.py:
 `GAZEBO_NOT_RUNNING` stay distinct); `NotImplementedError` -> `NOT_IMPLEMENTED`; anything else -> `default_code`.
 `WorldNotFoundError` adds `available_worlds` to the payload data.
 
+### Changes after the review
+
+The pre-release review changed behaviour after this API was frozen. Where this
+section and the text above differ, this section and the code are right.
+
+- 46 legacy functions are gated, not 45.
+- `world_reset(models_only=true)` is `NOT_IMPLEMENTED` on the modern backend.
+- `world_step`, `world_step_observe`, a batch run and `sensor_camera_image(step=)`
+  accept at most 1,000,000 steps (`INVALID_ARGUMENT`; `INVALID_RUNS` for a batch).
+- A stepped camera capture records the last 10,000 steps; a contact read during a
+  step records the last 500.
+- `scene_spawn` and `scene_set_state` return `verified`; a pose that did not take
+  effect is `POSE_NOT_APPLIED`.
+- `actuate_*` return the values sent and `clamped`, and fail when nothing would
+  receive the command (`ROS_BRIDGE_UNAVAILABLE`, `ACTUATE_OP_FAILED`).
+- `world_validate` returns `valid: null` and `unresolved` for URIs it cannot
+  resolve; `world_start` accepts such worlds and reports them in `warnings`.
+- `world_start` refuses a timeout above 600 s. `world_stop` returns
+  `MANAGED_WORLD_DIED` (with `exit_code`, `log_tail`) for a world that had ended,
+  and `cancelled_start` when it interrupted a start. Calls without `world` return
+  `MANAGED_WORLD_DIED` instead of falling back to the configured world.
+- `ground_plane` is listed. Unknown values are `null`.
+- A failed listing or read is an error, never an empty result.
+- `GAZEBO_MCP_ALLOWED_HOSTS` extends the accepted `Host` headers over HTTP.
+- A recording that contains a world reset replays with an empty scene.
+
 ## 4. Test seams
 
 The seam is the MCP tool call on `build_app()` through the in-memory client

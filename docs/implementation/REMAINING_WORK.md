@@ -127,10 +127,9 @@ scope. Recorded here so they are not rediscovered as surprises.
   `tools/{slam,sensor,world,developer,multi_robot,simulation}_tools.py` log
   "Real-mode X not yet implemented - using mock result" and then return a
   success-shaped payload with a `"note"` field, **even when a real Gazebo is
-  attached**. The warning goes to a log the MCP client never sees. v0.3.0 documents
-  the behaviour and points at `GAZEBO_STRICT_BACKEND=1`, but the honest fix is for
-  each unimplemented path to return an MCP error rather than a plausible answer.
-  This matters more now that the server is publicly installable.
+  attached**. The warning goes to a log the MCP client never sees.
+  **Resolved in v0.4.0:** 46 functions return `NOT_IMPLEMENTED` on a real backend.
+  `GAZEBO_STRICT_BACKEND`, which this item used to recommend, has no effect.
 - **Container support.** The README documented a `Dockerfile`,
   `docker-compose.yml`, and a `--profile monitoring` workflow that do not exist.
   The fiction was removed rather than the files added; add real ones or leave the
@@ -167,6 +166,33 @@ scope. Recorded here so they are not rediscovered as surprises.
   check was dropped rather than made blocking (it had been `continue-on-error`
   since it was added, so no signal was lost). Adopting a formatter is a separate,
   large, mechanical diff.
+
+---
+
+## E. After v0.4.0
+
+### Future work (not in v0.4.0)
+
+- gz-transport Python bindings instead of one CLI process per call.
+- Spawn, delete and set-pose over the `gz` CLI.
+- A `ControlWorld` fallback for hosts without `gz`.
+- JPEG and the camera `quality` parameter.
+- Runtime (post-launch) recording; seeking inside a replay.
+- Contacts without a contact sensor, and contact sensors with a custom `<topic>`.
+- Per-HTTP-session worlds on a real backend.
+- A path root for the lifecycle tools.
+- A memory cap on the launched Gazebo.
+- Removing the 69 legacy tools.
+- Replaying a recording that contains a world reset (today the scene is empty).
+- `confirm_unmanaged` for `sim_reset` and `gazebo_reset_simulation`, which reset a
+  world this server did not start without asking.
+
+### Not verified in v0.4.0
+
+- The `classic` and `sim_interfaces` adapters against a live simulator.
+- Reading the real-time factor setting back from Gazebo (not possible today).
+- `actuate_*` delivering to a real bridge and joint controllers: the v0.4.0 live
+  test files only check the refusal without Gazebo.
 
 ---
 

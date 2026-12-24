@@ -12,7 +12,7 @@
 # already has gazebo_mcp installed.
 #
 # The pixi branch uses the `sim` environment, which brings the `gz` simulator CLI.
-# Set GAZEBO_MCP_PIXI_ENV=default for a lighter, mock-only server.
+# Set GAZEBO_MCP_PIXI_ENV=default for a lighter environment without gz (use it with GAZEBO_BACKEND=mock).
 set -euo pipefail
 
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"

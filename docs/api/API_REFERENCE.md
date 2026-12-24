@@ -1,5 +1,9 @@
 # API Reference
 
+> **Written before v0.4.0.** This page describes the legacy `gazebo_*` tools, which load only with
+> `GAZEBO_LEGACY_TOOLS=1` and partly return `NOT_IMPLEMENTED` on a real Gazebo. For the current tools see the
+> [README](../../README.md) and the [CHANGELOG](../../CHANGELOG.md).
+
 Complete reference for all Gazebo MCP Server tools.
 
 ## Table of Contents

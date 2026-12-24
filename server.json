@@ -50,7 +50,7 @@
         },
         {
           "name": "GAZEBO_MCP_PIXI_ENV",
-          "description": "Pixi environment used by run_mcp.sh; 'sim' brings the gz CLI, 'default' is mock-only.",
+          "description": "Pixi environment used by run_mcp.sh; 'sim' brings the gz CLI, 'default' has no gz (use it with GAZEBO_BACKEND=mock).",
           "default": "sim",
           "isRequired": false
         }

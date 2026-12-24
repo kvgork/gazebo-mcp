@@ -88,8 +88,8 @@ async def sensor_snapshot(topic: str, world: str | None = None) -> OperationResu
     The sample shape is backend-dependent and callers branch on ``data["typed"]``:
       - MOCK backend: a deterministic TYPED dict (``"typed": True``) with
         per-sensor-type fields.
-      - MODERN backend: a RAW gz-text echo (``{"format": "gz-text", "raw": ...,
-        "typed": False}``); typed parsing is DEFERRED to P2-real.
+      - MODERN backend: ``{"format": "gz-json", "sample": ..., "typed": True}``, or
+        ``{"format": "gz-text", "raw": ..., "typed": False}`` when it is not JSON.
 
     An unknown topic (``KeyError`` from the bridge) maps to
     ``error_code="UNKNOWN_TOPIC"``.

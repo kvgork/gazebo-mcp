@@ -6,75 +6,45 @@ Comprehensive test suite for the Gazebo MCP server.
 
 ```
 tests/
-├── conftest.py           # Pytest fixtures and configuration
-├── test_integration.py   # Integration tests (ROS2 + Gazebo)
-├── test_utils.py         # Unit tests (validators, converters, geometry)
-└── README.md             # This file
+├── conftest.py      # fixtures; forces the mock backend
+├── unit/            # unit tests
+├── integration/     # MCP surface, mock-backend and live tests
+├── fixtures/gz/     # output captured from a real gz, fed to the parsers
+└── README.md        # this file
 ```
 
 ## Running Tests
 
-### 1. Unit Tests (No Dependencies)
-
-Run tests that don't require ROS2 or Gazebo:
+### Mock suite (no Gazebo needed)
 
 ```bash
-pytest tests/test_utils.py -v
+pixi run -e dev pytest -q -m "not gazebo"
 ```
 
-This tests:
-- Validators (coordinates, quaternions, model names, etc.)
-- Converters (Euler ↔ Quaternion, Pose ↔ dict)
-- Geometry utilities (quaternion math, SLERP, transforms)
-- Exceptions (error handling)
+`conftest.py` forces `GAZEBO_BACKEND=mock` for every test that is not marked
+`gazebo`, unsets the tool-surface variables and hides `gz`
+(`gz_cli.gz_bin()` returns `None`). A mock test that tries to run a real `gz`
+process fails.
 
-### 2. Integration Tests (ROS2 Required)
+Parser tests use only the captures in `tests/fixtures/gz/`; do not write gz output
+by hand.
 
-Run tests that require ROS2 to be sourced:
+### Live tests
 
-```bash
-# Source ROS2 first:
-source /opt/ros/humble/setup.bash  # or jazzy
+They need the `full` pixi environment. The v0.4.0 files are
+`test_v040_live_honesty.py`, `test_v040_live_loop.py` and
+`test_v040_live_lifecycle.py` in `tests/integration/`. The loop and lifecycle
+files use `worlds/v040_test.sdf`. Their helpers are in `live_gz.py`, and
+`test_v040_negative_control.py` (part of the mock suite) checks that mock results
+do not pass as real ones.
 
-# Run ROS2 tests:
-pytest tests/test_integration.py -v --with-ros2
-```
-
-This tests:
-- ConnectionManager lifecycle (connect, disconnect, reconnect)
-- ConnectionManager callbacks and health monitoring
-- GazeboBridgeNode creation
-- Model management without Gazebo (mock data)
-
-### 3. Full Integration Tests (Gazebo Required)
-
-Run tests that require Gazebo to be running:
+Run one file at a time with this wrapper. It isolates the simulator and caps its
+memory:
 
 ```bash
-# Terminal 1: Start Gazebo
-ros2 launch gazebo_ros gazebo.launch.py
-
-# Terminal 2: Run Gazebo tests
-pytest tests/test_integration.py -v --with-gazebo
-```
-
-This tests:
-- Real model list queries
-- Model spawn and delete operations
-- Model state queries
-- Full ROS2 ↔ Gazebo integration
-
-### 4. Run All Tests
-
-```bash
-# Without Gazebo (safe to run anytime):
-pytest tests/ -v
-
-# With ROS2:
-pytest tests/ -v --with-ros2
-
-# With Gazebo:
-pytest tests/ -v --with-gazebo
+GZ_PARTITION=<unique> ROS_DOMAIN_ID=<1..100> ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST \
+  systemd-run --user --scope -q -p MemoryMax=6G -p MemoryHigh=5G -p MemorySwapMax=0 -- \
+  pixi run -e full pytest --with-gazebo -m gazebo -q <file> --timeout=120
 ```
 
 ## Test Markers
@@ -84,128 +54,6 @@ Tests are marked with these pytest markers:
 - `@pytest.mark.ros2` - Requires ROS2 to be sourced
 - `@pytest.mark.gazebo` - Requires Gazebo to be running
 - `@pytest.mark.slow` - Takes > 1 second to run
-
-## Test Coverage
-
-### Unit Tests (test_utils.py)
-
-**Validators:**
-- ✅ Coordinate validation (min/max, NaN, Inf)
-- ✅ Position validation (3D coordinates)
-- ✅ Angle validation (radians/degrees conversion)
-- ✅ Orientation validation (Euler angles)
-- ✅ Quaternion validation (normalized check)
-- ✅ Model name validation (format, length)
-- ✅ Sensor type validation (12 sensor types)
-- ✅ Timeout validation (range checks)
-- ✅ Positive/non-negative validation
-- ✅ Response format validation
-
-**Converters:**
-- ✅ Euler ↔ Quaternion conversion (both directions)
-- ✅ Roundtrip conversion (identity preservation)
-- ✅ Edge cases (identity, 90° rotations)
-
-**Geometry:**
-- ✅ Quaternion operations (multiply, conjugate, inverse, normalize)
-- ✅ Quaternion SLERP (endpoints, halfway)
-- ✅ Vector rotation by quaternion
-- ✅ Distance calculations (2D, 3D)
-- ✅ Angle calculations (between vectors, between quaternions)
-- ✅ Transform composition and inversion
-- ✅ Angle normalization to [-π, π]
-- ✅ Degrees ↔ Radians conversion
-
-**Exceptions:**
-- ✅ Base GazeboMCPError
-- ✅ InvalidParameterError
-- ✅ MissingParameterError
-- ✅ Exception to_dict() method
-
-### Integration Tests (test_integration.py)
-
-**ConnectionManager (without ROS2):**
-- ✅ Import and creation
-- ✅ ConnectionState enum
-- ✅ Properties and configuration
-
-**ConnectionManager (with ROS2):**
-- ✅ Connect/disconnect lifecycle
-- ✅ Reconnect functionality
-- ✅ Context manager usage
-- ✅ ensure_connected() guard
-- ✅ Event callbacks (on_connected, on_disconnected)
-
-**GazeboBridgeNode (with ROS2):**
-- ✅ Creation and initialization
-
-**GazeboBridgeNode (with Gazebo):**
-- ✅ get_model_list() with real data
-- ✅ spawn_entity() and delete_entity()
-- ✅ Full lifecycle (spawn → verify → delete)
-
-**Model Management:**
-- ✅ Import and basic functionality
-- ✅ list_models() with mock data
-- ✅ Filtered response format
-- ✅ Parameter validation
-- ✅ ResultFilter integration
-
-**Model Management (with Gazebo):**
-- ✅ list_models() with real data
-- ✅ spawn_model() and delete_model()
-- ✅ get_model_state()
-
-**Error Handling:**
-- ✅ Error result structure
-- ✅ model_not_found_error() helper
-
-**ResultFilter:**
-- ✅ search() by keyword
-- ✅ filter_by_field()
-- ✅ limit()
-- ✅ top_n_by_field()
-
-## Expected Test Results
-
-### Without Gazebo
-
-```
-tests/test_integration.py::test_connection_manager_import PASSED
-tests/test_integration.py::test_connection_state_enum PASSED
-tests/test_integration.py::test_connection_manager_creation PASSED
-tests/test_integration.py::test_model_management_import PASSED
-tests/test_integration.py::test_list_models_mock_data PASSED
-tests/test_integration.py::test_result_filter_with_models PASSED
-tests/test_utils.py::TestValidators::test_validate_coordinate_valid PASSED
-tests/test_utils.py::TestConverters::test_euler_to_quaternion_identity PASSED
-tests/test_utils.py::TestGeometry::test_quaternion_normalize PASSED
-... (60+ tests)
-
-SKIPPED: Tests marked with @pytest.mark.ros2 or @pytest.mark.gazebo
-```
-
-### With ROS2
-
-Additional tests:
-```
-tests/test_integration.py::test_connection_manager_connect PASSED
-tests/test_integration.py::test_connection_manager_reconnect PASSED
-tests/test_integration.py::test_connection_manager_context_manager PASSED
-tests/test_integration.py::test_bridge_node_creation PASSED
-... (10+ additional tests)
-```
-
-### With Gazebo
-
-Additional tests:
-```
-tests/test_integration.py::test_bridge_node_get_model_list PASSED
-tests/test_integration.py::test_bridge_node_spawn_delete_entity PASSED
-tests/test_integration.py::test_list_models_real_gazebo PASSED
-tests/test_integration.py::test_spawn_delete_model_real_gazebo PASSED
-... (5+ additional tests)
-```
 
 ## Troubleshooting
 
@@ -218,10 +66,7 @@ source /opt/ros/humble/setup.bash
 
 ### "Gazebo not available" errors
 
-Gazebo is not running. Start it:
-```bash
-ros2 launch gazebo_ros gazebo.launch.py
-```
+Gazebo is not running, or runs in another `GZ_PARTITION`.
 
 ### Test timeouts
 
@@ -238,21 +83,6 @@ cd <path_to_gazebo_mcp_package>
 export PYTHONPATH=$PYTHONPATH:$(pwd)/src
 pytest tests/ -v
 ```
-
-## Test Statistics
-
-- **Total Tests:** 80+
-- **Unit Tests:** 60+ (validators, converters, geometry)
-- **Integration Tests:** 20+ (ConnectionManager, BridgeNode, model_management)
-- **Gazebo Tests:** 5+ (real spawn/delete/query)
-
-**Coverage:**
-- Validators: ~95%
-- Converters: ~90%
-- Geometry: ~90%
-- ConnectionManager: ~85%
-- GazeboBridgeNode: ~70% (core operations)
-- model_management: ~80%
 
 ## Adding New Tests
 
@@ -296,18 +126,7 @@ def test_my_integration(gazebo_available):
 
 ## Continuous Integration
 
-These tests are designed to run in CI/CD:
-
-```yaml
-# .github/workflows/test.yml
-- name: Run unit tests
-  run: pytest tests/test_utils.py -v
-
-- name: Run integration tests
-  run: |
-    source /opt/ros/humble/setup.bash
-    pytest tests/test_integration.py -v --with-ros2
-```
+CI runs the mock suite (`.github/workflows/ci.yml`). Live tests are not run in CI.
 
 For Gazebo tests in CI, you'll need:
 1. ROS2 Humble/Jazzy installed

@@ -5,7 +5,7 @@ channels a Claude user can install from.
 
 ## 1. Cut the release
 
-Versions live in four places and CI fails if the manifests disagree with
+Versions live in the files below and CI fails if the manifests disagree with
 `pyproject.toml`:
 
 | File | Field |
@@ -22,22 +22,25 @@ metadata, so it needs no edit.
 
 ```bash
 # 1. bump the versions above, then add the CHANGELOG entry
-# 2. verify locally — all three must pass
+# 2. verify locally — all must pass
 pixi run -e dev ruff check src tests
 pixi run -e dev pytest -q -m "not gazebo"
+pixi run -e full pytest -q -m "not gazebo"   # run the mock suite once in -e full
+# live tests: each tests/integration/test_v040_live_*.py alone, see tests/README.md
 rm -rf build dist && pixi run -e dev python -m build   # stale build/ can resurrect deleted modules
 
 # 3. prove the wheel actually runs without the repo or ROS2 on the path
 python -m venv /tmp/smoke && /tmp/smoke/bin/pip install dist/*.whl
 (cd /tmp && /tmp/smoke/bin/gazebo-mcp-server --help && /tmp/smoke/bin/python -m gazebo_mcp --help)
+REPO=$PWD; (cd /tmp && GAZEBO_BACKEND=mock /tmp/smoke/bin/python "$REPO/scripts/wheel_smoke.py")
 
 # 4. tag and push — the release workflow builds and attaches the artifacts
-git tag -a v0.3.0 -m "gazebo-mcp v0.3.0"
-git push origin v0.3.0
+git tag -a v0.4.0 -m "gazebo-mcp v0.4.0"
+git push origin v0.4.0
 ```
 
-The `release` workflow drafts the GitHub Release from the tag, attaches the sdist
-and wheel, and uses the matching `CHANGELOG.md` section as the body. Review the
+The `release` workflow runs the mock suite and the wheel smoke test, drafts the
+GitHub Release from the tag, attaches the sdist and wheel, and uses the matching `CHANGELOG.md` section as the body. Review the
 draft, then publish it.
 
 ## 2. Claude Code plugin marketplace
