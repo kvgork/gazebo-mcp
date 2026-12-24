@@ -1,0 +1,2 @@
+No publishers on topic [/world/v040/nothing]
+No subscribers on topic [/world/v040/nothing]

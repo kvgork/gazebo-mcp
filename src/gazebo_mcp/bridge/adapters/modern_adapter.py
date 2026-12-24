@@ -53,6 +53,9 @@ STEP_MIN_CAP_S = 30.0
 STEP_CAP_PER_STEP_S = 0.02
 # `gz topic -l` takes about 2 s; a timeout would read as "no such topic".
 TOPIC_LIST_TIMEOUT_S = 8.0
+TOPIC_INFO_TIMEOUT_S = 8.0
+# How long a new ROS publisher gets to discover its subscribers.
+SUBSCRIBER_TIMEOUT_S = 3.0
 
 _clock = time.monotonic
 
@@ -603,6 +606,60 @@ class ModernGazeboAdapter(GazeboInterface):
             self.logger.debug(f"Created publisher for topic '{topic}'")
         return self._publishers[topic]
 
+    # A publish is fire-and-forget: without these checks a command that reaches
+    # nothing would be reported as applied.
+
+    async def _require_model(self, world: str, name: str) -> None:
+        if name not in await self.list_entities(world):
+            raise ModelNotFoundError(name)
+
+    async def _gz_topic_info(self, topic: str) -> dict[str, bool]:
+        info = await self._cli(gz_cli.topic_info, topic, TOPIC_INFO_TIMEOUT_S)
+        if info is None:
+            raise GazeboTimeoutError(f"look up topic '{topic}'", TOPIC_INFO_TIMEOUT_S)
+        return info
+
+    async def _connected_publisher(self, topic: str, msg_type):
+        """A publisher for ``topic`` that has a ROS subscriber (a bridge or a controller)."""
+        publisher = self._get_publisher(topic, msg_type)
+        deadline = _clock() + SUBSCRIBER_TIMEOUT_S
+        while publisher.get_subscription_count() == 0:
+            if _clock() >= deadline:
+                raise GazeboMCPError(
+                    f"Nothing subscribes to the ROS topic '{topic}', so nothing was sent",
+                    "ROS_BRIDGE_UNAVAILABLE",
+                    [
+                        "Start your own ros_gz bridge (or controller) for this topic; "
+                        "world_start bridges only spawn, remove and set_pose"
+                    ],
+                )
+            await asyncio.sleep(POLL_INTERVAL_S)
+        return publisher
+
+    async def _wrench_publisher(self, world: str, entity: str, topic: str, msg_type):
+        await self._require_model(world, entity)
+        if not (await self._gz_topic_info(topic))["subscribers"]:
+            raise GazeboMCPError(
+                f"World '{world}' does not listen for wrenches, so nothing was sent",
+                "ACTUATE_OP_FAILED",
+                ["Add the gz-sim-apply-link-wrench-system plugin to the world"],
+            )
+        return await self._connected_publisher(topic, msg_type)
+
+    async def _joint_publisher(self, world: str, model: str, topic: str, msg_type):
+        await self._require_model(world, model)
+        publisher = await self._connected_publisher(topic, msg_type)
+        info = await self._gz_topic_info(topic)
+        # A gz publisher is a bridge forwarding into Gazebo; without one the
+        # consumer is a ROS controller, which the subscriber check covered.
+        if info["publishers"] and not info["subscribers"]:
+            raise GazeboMCPError(
+                f"'{topic}' is bridged to Gazebo, but nothing there listens to it",
+                "ACTUATE_OP_FAILED",
+                [f"Add a joint controller plugin for this topic to model '{model}'"],
+            )
+        return publisher
+
     async def apply_wrench_topic(
         self,
         entity: str,
@@ -614,42 +671,35 @@ class ModernGazeboAdapter(GazeboInterface):
         world: str = "default",
     ) -> bool:
         """
-        Apply a wrench by publishing ``ros_gz_interfaces/msg/EntityWrench`` to
-        ``/world/<world>/wrench`` (serviced by the Harmonic ApplyLinkWrench
-        system in the provisioned world).
+        Apply a wrench by publishing ``ros_gz_interfaces/msg/EntityWrench``.
 
-        Supersedes the legacy service-based ``apply_wrench``. We publish a single
-        EntityWrench message.
-
-        HONESTY NOTE: an EntityWrench applied via this TOPIC is
-        **persistent-until-cleared** in gz — it keeps acting every physics step
-        until the caller publishes to ``/world/<world>/wrench/clear`` (see
-        ``clear_wrench``). The topic path does NOT honor ``duration`` or
-        ``persistent``: those args are recorded/logged only and have no effect on
-        gz's behaviour. A one-shot/timed wrench must be emulated by the caller
-        (apply, step, then clear).
-        # TODO(P1-real): implement duration via a scheduled clear_wrench.
+        The ApplyLinkWrench system applies a message on ``/world/<world>/wrench``
+        for one physics step, and one on ``/world/<world>/wrench/persistent``
+        every step until ``clear_wrench``. It has no timed wrench.
 
         Args:
             entity: Entity name (set on ``entity.name``)
             link: Link name within the entity ("" = base/canonical link)
             force: (fx, fy, fz) in Newtons (world frame)
             torque: (tx, ty, tz) in Newton-metres (world frame)
-            duration: NOT honored by the topic path (see HONESTY NOTE above).
-            persistent: NOT honored by the topic path — gz topic-applied wrenches
-                are always persistent-until-cleared (see HONESTY NOTE above).
+            duration: Not honoured by Gazebo's topics
+            persistent: Keep applying until cleared
             world: Target world name
 
         Returns:
-            True if the message was published.
+            True if the message was sent to a world that listens for it.
+
+        Raises:
+            ModelNotFoundError: If there is no model of that name.
+            GazeboMCPError: Nothing would receive the message.
         """
         await self._require_world(world)
 
         from geometry_msgs.msg import Wrench
         from ros_gz_interfaces.msg import Entity, EntityWrench
 
-        topic = f"/world/{world}/wrench"
-        pub = self._get_publisher(topic, EntityWrench)
+        topic = f"/world/{world}/wrench/persistent" if persistent else f"/world/{world}/wrench"
+        pub = await self._wrench_publisher(world, entity, topic, EntityWrench)
 
         msg = EntityWrench()
         msg.entity = Entity()
@@ -683,7 +733,7 @@ class ModernGazeboAdapter(GazeboInterface):
         from ros_gz_interfaces.msg import Entity
 
         topic = f"/world/{world}/wrench/clear"
-        pub = self._get_publisher(topic, Entity)
+        pub = await self._wrench_publisher(world, entity, topic, Entity)
 
         msg = Entity()
         msg.name = entity
@@ -730,7 +780,7 @@ class ModernGazeboAdapter(GazeboInterface):
         from std_msgs.msg import Float64
 
         topic = f"/model/{model}/joint/{joint}/{suffix_by_mode[mode]}"
-        pub = self._get_publisher(topic, Float64)
+        pub = await self._joint_publisher(world, model, topic, Float64)
 
         msg = Float64()
         msg.data = float(value)
@@ -768,7 +818,7 @@ class ModernGazeboAdapter(GazeboInterface):
         from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
         topic = f"/model/{model}/joint_trajectory"
-        pub = self._get_publisher(topic, JointTrajectory)
+        pub = await self._joint_publisher(world, model, topic, JointTrajectory)
 
         msg = JointTrajectory()
         # Prefer the explicit joint_names (the tool-validated mapping); else fall
@@ -1624,6 +1674,10 @@ class ModernGazeboAdapter(GazeboInterface):
                     capture_output=True, text=True, timeout=self.timeout + 2.0,
                 )
                 combined = (result.stdout + result.stderr).lower()
+                # An undeclared parameter prints both "Failed to set parameter"
+                # and "successfully set".
+                if "failed to set" in combined:
+                    return False
                 if result.returncode != 0 or "could not" in combined or "error" in combined:
                     continue
                 # Positive confirmation from the CLI ("Parameter successfully set!").

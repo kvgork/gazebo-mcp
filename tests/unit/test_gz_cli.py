@@ -406,3 +406,19 @@ def test_new_exception_payloads():
     assert exceptions.StepIncompleteError(100, 7).iterations_reached == 7
     assert "may still execute" in exceptions.StepIncompleteError(100, 7).message
     assert isinstance(exceptions.NoContactSensorsError("a"), LookupError)
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("topic_info_subscribed.txt", {"publishers": False, "subscribers": True}),
+        ("topic_info_published.txt", {"publishers": True, "subscribers": False}),
+        ("topic_info_unused.txt", {"publishers": False, "subscribers": False}),
+    ],
+)
+def test_parse_topic_info(name, expected):
+    assert gz_cli.parse_topic_info((FIXTURES / name).read_text()) == expected
+
+
+def test_parse_topic_info_of_unreadable_output():
+    assert gz_cli.parse_topic_info("") is None

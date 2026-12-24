@@ -8,6 +8,7 @@ are moved. No Gazebo and no ROS node are needed.
 import asyncio
 import base64
 import copy
+import importlib.util
 import struct
 import threading
 import time
@@ -777,3 +778,110 @@ def test_model_list_takes_one_snapshot(gz, adapter, monkeypatch):
     models = bridge.get_model_list(world=W)
     assert len(models) > 1 and len(calls) == 1
     assert all(m.pose["position"] and m.twist is None for m in models)
+
+
+# A publish that reaches nothing is an error.
+
+
+class FakePublisher:
+    def __init__(self, subscribers):
+        self.subscribers = subscribers
+        self.sent = []
+
+    def get_subscription_count(self):
+        return self.subscribers
+
+    def publish(self, message):
+        self.sent.append(message)
+
+
+def actuator(monkeypatch, subscribers=1, info=None):
+    """An adapter whose publishers are fakes, over a fake gz topic."""
+    publishers = {}
+    node = SimpleNamespace(
+        create_publisher=lambda msg_type, topic, qos: publishers.setdefault(
+            topic, FakePublisher(subscribers)
+        )
+    )
+    info = info or {"publishers": True, "subscribers": True}
+    monkeypatch.setattr(gz_cli, "topic_info", lambda topic, timeout=8.0: dict(info))
+    return ModernGazeboAdapter(node, default_world=W), publishers
+
+
+# The -e dev environment has no trajectory_msgs.
+NEEDS_TRAJECTORY_MSGS = pytest.mark.skipif(
+    importlib.util.find_spec("trajectory_msgs") is None, reason="needs trajectory_msgs"
+)
+
+COMMANDS = {
+    "wrench": lambda a, name: a.apply_wrench_topic(name, world=W),
+    "clear": lambda a, name: a.clear_wrench(name, world=W),
+    "joint": lambda a, name: a.command_joint(name, "j", "pos", 0.0, world=W),
+    "trajectory": lambda a, name: a.command_joint_trajectory(name, [], world=W),
+}
+
+
+PARAMS = [
+    pytest.param(command, id=name, marks=[NEEDS_TRAJECTORY_MSGS] if name == "trajectory" else [])
+    for name, command in COMMANDS.items()
+]
+
+
+def sent(publishers):
+    return [message for p in publishers.values() for message in p.sent]
+
+
+@pytest.mark.parametrize("command", PARAMS)
+def test_command_is_published_when_something_listens(gz, monkeypatch, command):
+    adapter, publishers = actuator(monkeypatch)
+    assert run(command(adapter, "box")) is True
+    assert len(sent(publishers)) == 1
+
+
+@pytest.mark.parametrize("command", PARAMS)
+def test_command_without_a_ros_subscriber_is_an_error(gz, clock, monkeypatch, command):
+    adapter, publishers = actuator(monkeypatch, subscribers=0)
+    with pytest.raises(GazeboMCPError) as caught:
+        run(command(adapter, "box"))
+    assert caught.value.error_code == "ROS_BRIDGE_UNAVAILABLE"
+    assert sent(publishers) == []
+
+
+@pytest.mark.parametrize("command", PARAMS)
+def test_command_nothing_in_gazebo_listens_to_is_an_error(gz, monkeypatch, command):
+    adapter, publishers = actuator(monkeypatch, info={"publishers": True, "subscribers": False})
+    with pytest.raises(GazeboMCPError) as caught:
+        run(command(adapter, "box"))
+    assert caught.value.error_code == "ACTUATE_OP_FAILED"
+    assert sent(publishers) == []
+
+
+@pytest.mark.parametrize("command", PARAMS)
+def test_command_to_an_unknown_model_is_an_error(gz, monkeypatch, command):
+    adapter, publishers = actuator(monkeypatch)
+    with pytest.raises(ModelNotFoundError):
+        run(command(adapter, "nope"))
+    assert sent(publishers) == []
+
+
+def test_joint_consumed_by_a_ros_controller_needs_no_gazebo_listener(gz, monkeypatch):
+    adapter, publishers = actuator(monkeypatch, info={"publishers": False, "subscribers": False})
+    assert run(adapter.command_joint("box", "j", "pos", 0.0, world=W)) is True
+    assert len(sent(publishers)) == 1
+
+
+def test_persistent_wrench_uses_the_persistent_topic(gz, monkeypatch):
+    adapter, publishers = actuator(monkeypatch)
+    run(adapter.apply_wrench_topic("box", world=W))
+    run(adapter.apply_wrench_topic("box", persistent=True, world=W))
+    assert list(publishers) == [f"/world/{W}/wrench", f"/world/{W}/wrench/persistent"]
+
+
+def test_param_set_of_an_undeclared_parameter_fails(gz, adapter, monkeypatch):
+    # gz prints both the failure and "successfully set", and exits 0.
+    output = fixture("param_set_undeclared.txt")
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda *a, **k: SimpleNamespace(returncode=0, stdout=output, stderr=""),
+    )
+    assert run(adapter.param_set("nope", 1.0, W)) is False

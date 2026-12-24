@@ -228,6 +228,25 @@ def topic_list(timeout: float = 3.0) -> list[str]:
     return [line.strip() for line in result.stdout.splitlines() if line.strip().startswith("/")]
 
 
+def parse_topic_info(text: str) -> dict[str, bool] | None:
+    """Whether ``gz topic -i`` output lists publishers and subscribers; ``None`` if unreadable."""
+    info = {}
+    for key in ("publishers", "subscribers"):
+        if f"{key.capitalize()} [" in text:
+            info[key] = True
+        elif f"No {key} on topic" in text:
+            info[key] = False
+        else:
+            return None
+    return info
+
+
+def topic_info(topic: str, timeout: float = 8.0) -> dict[str, bool] | None:
+    """``{"publishers": bool, "subscribers": bool}`` of a gz topic, or ``None``."""
+    result = run_gz(["topic", "-i", "-t", topic], timeout)
+    return None if result is None else parse_topic_info(result.stdout)
+
+
 def contact_topics(world: str, model: str | None = None, timeout: float = 3.0) -> list[str]:
     """
     Contact sensor topics of ``world``, optionally of one model.

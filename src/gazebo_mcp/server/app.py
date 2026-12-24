@@ -577,8 +577,9 @@ def build_app(transport: str = "stdio") -> FastMCP:
         ctx: Context | None = None,
     ) -> dict:
         """Apply a force and torque to a model. Needs your own ROS bridge for the wrench
-        topic and the ApplyLinkWrench world system. On a real Gazebo the wrench stays
-        applied until actuate_clear_wrench; duration and persistent are ignored there.
+        topic and the ApplyLinkWrench world system. On a real Gazebo it acts for one
+        physics step (topic /world/<world>/wrench), or with persistent=true until
+        actuate_clear_wrench (.../wrench/persistent); duration is ignored there.
         """
         return await _with_session_bridge(
             ctx,
@@ -602,7 +603,9 @@ def build_app(transport: str = "stdio") -> FastMCP:
     async def actuate_clear_wrench(
         entity: str, world: str | None = None, ctx: Context | None = None
     ) -> dict:
-        """Clear the wrench applied to a model. Needs your own ROS bridge for the wrench topic."""
+        """Clear the persistent wrench on a model. Needs your own ROS bridge for
+        /world/<world>/wrench/clear.
+        """
         return await _with_session_bridge(
             ctx, lambda: _to_dict(_actuate.actuate_clear_wrench(entity=entity, world=world))
         )
