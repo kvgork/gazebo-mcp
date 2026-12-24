@@ -15,7 +15,7 @@ transport) always receive a well-formed payload.
 import asyncio
 
 from gazebo_mcp.tools._bridge_helper import get_bridge, is_managed_world, resolve_world
-from gazebo_mcp.tools._errors import fail
+from gazebo_mcp.tools._errors import fail, too_many_steps
 from gazebo_mcp.utils import OperationResult
 
 _WORLD_OP_FAILED = "WORLD_OP_FAILED"
@@ -90,6 +90,8 @@ async def world_step(
     Returns OperationResult(data={"sim_time": float, "steps": int, ...}).
     """
     try:
+        if refusal := too_many_steps(steps):
+            return refusal
         world = resolve_world(world)
         b = get_bridge()
         result = await b.step(steps=steps, world=world, progress_cb=progress_cb)
@@ -103,18 +105,70 @@ async def world_set_physics(
     rtf: float | None = None,
     world: str | None = None,
 ) -> OperationResult:
-    """Set physics step size and/or real-time factor (best-effort)."""
+    """Set physics step size and/or real-time factor.
+
+    Gazebo takes both at once, so a value that is not given is read and sent
+    along. ``step_size`` in the result is read back from a running world
+    (``step_size_verified``); the real-time factor setting cannot be read back,
+    so ``rtf`` is the value sent.
+    """
     try:
         world = resolve_world(world)
         b = get_bridge()
-        applied = await b.set_physics(step_size=step_size, rtf=rtf, world=world)
-        data = {"applied": applied, "step_size": step_size, "rtf": rtf, "world": world}
-        if not applied:
+        await b.get_world_stats(world=world)  # a stopped or wrong world gets its own code
+        data = {
+            "applied": False,
+            "step_size": step_size,
+            "rtf": rtf,
+            "world": world,
+            "requested_step_size": step_size,
+            "requested_rtf": rtf,
+        }
+        if (step_size is None) != (rtf is None):
+            current = await b.get_physics(world=world)
+            if current is not None:
+                missing = "step_size" if step_size is None else "rtf"
+                if current.get(missing) is None:
+                    return OperationResult(
+                        success=False,
+                        error=(
+                            f"the current {missing} of world '{world}' cannot be read, and "
+                            "setting one value alone may change the other"
+                        ),
+                        error_code="INVALID_ARGUMENT",
+                        suggestions=["Pass both step_size and rtf; nothing was changed"],
+                    )
+                data[missing] = current[missing]
+                if f"{missing}_source" in current:
+                    data[f"{missing}_source"] = current[f"{missing}_source"]
+                step_size, rtf = data["step_size"], data["rtf"]
+        data["applied"] = await b.set_physics(step_size=step_size, rtf=rtf, world=world)
+        if not data["applied"]:
             return fail(
                 RuntimeError(f"physics settings were not applied to world '{world}'"),
                 _WORLD_OP_FAILED,
                 **data,
             )
+
+        def done(stats: dict) -> bool:
+            read = stats.get("step_size")
+            return read is None or step_size is None or abs(read - step_size) < 1e-9
+
+        stats = await _stats_when(b, world, done)
+        read = stats.get("step_size")
+        if not done(stats):
+            data["step_size"] = read
+            return fail(
+                RuntimeError(
+                    f"world '{world}' accepted the physics settings, but its step size is {read}"
+                ),
+                _WORLD_OP_FAILED,
+                **data,
+            )
+        if read is not None:
+            data["step_size"] = read
+        data["step_size_verified"] = read is not None
+        data["rtf_verified"] = False
         return OperationResult(success=True, data=data)
     except Exception as e:  # noqa: BLE001
         return fail(e, _WORLD_OP_FAILED)
@@ -125,6 +179,7 @@ async def world_seed(value: int, world: str | None = None) -> OperationResult:
     try:
         world = resolve_world(world)
         b = get_bridge()
+        await b.get_world_stats(world=world)  # a stopped or wrong world gets its own code
         applied = await b.seed(value, world=world)
         data = {"applied": applied, "seed": value, "world": world}
         if not applied:

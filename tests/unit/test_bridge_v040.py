@@ -6,6 +6,7 @@ node's error handling, the shared error mapper and the honest simulation tools.
 import asyncio
 import contextvars
 import inspect
+from types import SimpleNamespace
 from unittest.mock import Mock
 from xml.etree import ElementTree
 
@@ -138,6 +139,7 @@ def test_real_backend_active_world_follows_the_process_manager(monkeypatch):
     monkeypatch.setenv("GAZEBO_WORLD_NAME", "configured")
     manager = Mock()
     manager.handle = None
+    manager.died = None
     manager.is_managed.return_value = False
     monkeypatch.setattr(gz_process, "get_process_manager", lambda: manager)
     bridge = Mock(world="configured")
@@ -700,8 +702,7 @@ def test_bridge_built_after_world_start_uses_the_launched_world(
     node = Mock()
     monkeypatch.setattr(_bridge_helper, "GazeboBridgeNode", node)
     monkeypatch.setattr(_bridge_helper, "get_active_world", lambda: active)
-    getattr(_bridge_helper, builder)()
-    assert node.call_args.kwargs["world"] == expected
+    assert getattr(_bridge_helper, builder)().world == expected
 
 
 def test_get_bridge_keeps_a_typed_error(monkeypatch, real_backend_without_ros):
@@ -716,3 +717,21 @@ def test_get_bridge_wraps_an_untyped_error(monkeypatch, real_backend_without_ros
     monkeypatch.setattr(_bridge_helper, "GazeboBridgeNode", Mock(side_effect=RuntimeError("boom")))
     with pytest.raises(ROS2NotConnectedError, match="boom"):
         _bridge_helper.get_bridge()
+
+
+def test_missing_joint_values_are_null_not_zero(monkeypatch):
+    """A JointState without velocities or efforts says nothing about them."""
+    pytest.importorskip("sensor_msgs")
+
+    def subscribe(msg_type, topic, callback, qos):
+        callback(SimpleNamespace(name=["a", "b"], position=[0.5], velocity=[], effort=[]))
+        return object()
+
+    node = SimpleNamespace(create_subscription=subscribe, destroy_subscription=lambda s: None)
+    bridge = GazeboBridgeNode(node, adapter=MockGazeboAdapter(), world="w")
+    try:
+        joints = bridge.get_joint_states()["joints"]
+    finally:
+        bridge.destroy()
+    assert joints[0] == {"name": "a", "position": 0.5, "velocity": None, "effort": None}
+    assert joints[1]["position"] is None

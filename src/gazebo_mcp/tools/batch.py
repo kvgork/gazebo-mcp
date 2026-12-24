@@ -2,6 +2,7 @@
 Comparable batch runs: reset, set poses, step, check; once per run.
 """
 
+from gazebo_mcp.bridge.gz_cli import MAX_STEPS
 from gazebo_mcp.tools._bridge_helper import get_bridge, is_managed_world, resolve_world
 from gazebo_mcp.tools._errors import fail
 from gazebo_mcp.tools.observe import is_number, validate_expect, world_step_observe
@@ -53,8 +54,8 @@ def _run_problem(run) -> str | None:
     if not isinstance(run.get("name"), str) or not run["name"]:
         return "needs a non-empty string 'name'"
     steps = run.get("steps")
-    if not isinstance(steps, int) or isinstance(steps, bool) or steps < 1:
-        return "needs an integer 'steps' >= 1"
+    if not isinstance(steps, int) or isinstance(steps, bool) or not 1 <= steps <= MAX_STEPS:
+        return f"needs an integer 'steps' from 1 to {MAX_STEPS}"
     models = run.get("models")
     if models is not None and not (
         isinstance(models, list) and all(isinstance(m, str) for m in models)
@@ -137,6 +138,12 @@ async def _run_one(bridge, run: dict, reset_between: bool, world: str) -> tuple[
             states=data["states"],
             checks=data["checks"],
         )
+        # Absence only answers an "exists" check; anything else needs the model.
+        wanted = {i["model"] for i in run.get("expect") or [] if i["field"] != "exists"}
+        absent = sorted(wanted & set(data["missing"]))
+        if absent:
+            report["passed"] = False
+            report["error"] = f"MODEL_NOT_FOUND: models not in world '{world}': {absent}"
         return report, data["truncated"]
     except Exception as e:  # noqa: BLE001 — one run's failure does not end the batch
         report["error"] = _cause(fail(e, _BATCH_FAILED))
@@ -177,6 +184,10 @@ async def world_run_batch(
             report, cut = await _run_one(b, run, reset_between, world)
             reports.append(report)
             truncated = truncated or cut
+        try:
+            paused = (await b.get_world_stats(world=world)).get("paused")
+        except Exception:  # noqa: BLE001 - the runs happened; the state is unknown
+            paused = None
         return OperationResult(
             success=True,
             data={
@@ -185,7 +196,7 @@ async def world_run_batch(
                 "passed": sum(r["passed"] is True for r in reports),
                 "failed": sum(r["passed"] is False for r in reports),
                 "truncated": truncated,
-                "paused": True,
+                "paused": paused,
                 "world": world,
             },
         )

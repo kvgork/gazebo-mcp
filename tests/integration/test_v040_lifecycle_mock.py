@@ -10,7 +10,14 @@ import os
 import pytest
 
 from gazebo_mcp.bridge import gz_cli, gz_process
-from gazebo_mcp.tools import _bridge_helper, lifecycle, scene
+from gazebo_mcp.tools import _bridge_helper, lifecycle, observe, scene, world
+from gazebo_mcp.utils.exceptions import (
+    GazeboMCPError,
+    GazeboNotRunningError,
+    GazeboServiceError,
+    GazeboTimeoutError,
+    WorldNotFoundError,
+)
 
 SDF = """<?xml version="1.0" ?>
 <sdf version="1.9">
@@ -43,7 +50,8 @@ async def _model_names():
 async def test_validate_good_and_broken_strings():
     good = await lifecycle.world_validate(sdf=SDF)
     assert good.success
-    assert good.data == {"valid": True, "messages": [], "validator": "xml-only"}
+    assert good.data["valid"] is True and good.data["messages"] == []
+    assert good.data["validator"] == "xml-only"
 
     broken = await lifecycle.world_validate(sdf="<sdf><world>")
     assert broken.success
@@ -76,14 +84,14 @@ async def test_start_loads_models_and_reset_restores_them(world_file):
     assert started.data["paused"] is False
     assert sorted(started.data["missing_systems"]) == ["ApplyLinkWrench", "Contact", "Sensors"]
     assert _bridge_helper.resolve_world() == "lab"
-    assert await _model_names() == ["box"]  # scene_list_models omits ground_plane
+    assert await _model_names() == ["box", "ground_plane"]
 
     assert (await scene.scene_remove("box", world="lab")).success
     assert (await scene.scene_spawn("extra", "<sdf/>", world="lab")).success
-    assert await _model_names() == ["extra"]
+    assert await _model_names() == ["extra", "ground_plane"]
 
     assert await _bridge_helper.get_bridge().reset(world="lab")
-    assert await _model_names() == ["box"]
+    assert await _model_names() == ["box", "ground_plane"]
 
 
 async def test_start_paused(world_file):
@@ -380,3 +388,211 @@ async def test_real_replay_without_gz(real_backend, tmp_path):
     result = await lifecycle.world_replay(str(tmp_path))
     assert result.error_code == "GZ_CLI_NOT_FOUND"
     assert "GAZEBO_MCP_PIXI_ENV" in result.error
+
+
+# -- review findings ----------------------------------------------------------
+
+
+def _validation(valid, **changes):
+    result = {"valid": valid, "messages": [], "validator": "gz sdf -k", "unresolved": []}
+    return lambda path: {**result, **changes}
+
+
+async def test_real_start_with_uris_gz_cannot_resolve(manager, monkeypatch, world_file):
+    monkeypatch.setattr(
+        gz_cli,
+        "validate_sdf",
+        _validation(None, messages=["Unable to find uri"], unresolved=["model://sun"]),
+    )
+    result = await lifecycle.world_start(world_file)
+    assert result.success, result.error
+    assert any("model://sun" in warning for warning in result.data["warnings"])
+    assert "parameter_bridge not found" in result.data["warnings"]
+
+
+async def test_real_start_with_an_unfinished_check(manager, monkeypatch, world_file):
+    monkeypatch.setattr(
+        gz_cli, "validate_sdf", _validation(None, messages=["gz sdf -k timed out"])
+    )
+    result = await lifecycle.world_start(world_file)
+    assert result.success, result.error
+    assert any("timed out" in warning for warning in result.data["warnings"])
+
+
+async def test_validate_passes_unknown_through(monkeypatch, world_file):
+    monkeypatch.setattr(gz_cli, "validate_sdf", _validation(None, unresolved=["model://sun"]))
+    result = await lifecycle.world_validate(sdf_path=world_file)
+    assert result.success and result.data["valid"] is None
+    assert result.data["unresolved"] == ["model://sun"]
+
+
+@pytest.mark.parametrize("tool", ["start", "replay"])
+async def test_real_timeout_is_capped(manager, world_file, tmp_path, tool):
+    (tmp_path / "state.tlog").write_bytes(b"log")
+
+    async def call(timeout):
+        if tool == "start":
+            return await lifecycle.world_start(world_file, timeout=timeout)
+        return await lifecycle.world_replay(str(tmp_path), timeout=timeout)
+
+    too_long = await call(600.5)
+    assert too_long.error_code == "INVALID_ARGUMENT" and "600" in too_long.error
+    assert manager.starts == []
+    assert (await call(600)).success
+
+
+async def test_real_stop_reports_a_crash(manager, tmp_path):
+    manager.stop_result = {
+        "stopped": False,
+        "world": "lab",
+        "forced": False,
+        "record_path": str(tmp_path),
+        "tlog_bytes": 7,
+        "died": True,
+        "exit_code": 139,
+        "log_tail": "Segmentation fault",
+    }
+    result = await lifecycle.world_stop()
+    assert result.success is False
+    assert result.error_code == "MANAGED_WORLD_DIED"
+    assert "139" in result.error and "Segmentation fault" in result.error
+    assert result.data == {
+        "stopped": True,
+        "world": "lab",
+        "forced": False,
+        "recording": {"path": str(tmp_path), "tlog_bytes": 7},
+        "exit_code": 139,
+        "log_tail": "Segmentation fault",
+    }
+
+
+async def test_real_stop_that_cancelled_a_start(manager):
+    manager.stop_result = {
+        **manager.stop_result, "stopped": True, "world": "lab", "cancelled_start": True
+    }
+    result = await lifecycle.world_stop()
+    assert result.success, result.error
+    assert result.data["cancelled_start"] is True and result.data["world"] == "lab"
+
+
+_DIED = {"world": "lab", "exit_code": 139, "log_tail": "", "record_path": None}
+
+
+async def test_dead_world_is_not_replaced_silently(manager):
+    manager.died = _DIED
+    with pytest.raises(GazeboMCPError) as error:
+        _bridge_helper.resolve_world()
+    assert error.value.error_code == "MANAGED_WORLD_DIED"
+    assert "lab" in str(error.value)
+    assert _bridge_helper.resolve_world("mine") == "mine"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda out: world.world_get_stats(),
+        lambda out: world.world_step(),
+        lambda out: world.world_reset(),
+        lambda out: scene.scene_list_models(),
+        lambda out: observe.world_step_observe(),
+        lambda out: lifecycle.world_save(out),
+    ],
+)
+async def test_tools_report_a_dead_world(manager, tmp_path, call):
+    manager.died = _DIED
+    result = await call(str(tmp_path / "out.sdf"))
+    assert result.error_code == "MANAGED_WORLD_DIED", result.error
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (GazeboServiceError("generate_world_sdf", "no SDF"), "WORLD_SAVE_FAILED"),
+        (GazeboTimeoutError("read statistics", 3.0), "WORLD_SAVE_FAILED"),
+        (RuntimeError("boom"), "WORLD_SAVE_FAILED"),
+        (GazeboNotRunningError("nothing there"), "GAZEBO_NOT_RUNNING"),
+        (WorldNotFoundError("lab", ["other"]), "WORLD_NOT_FOUND"),
+    ],
+)
+async def test_save_error_codes(monkeypatch, tmp_path, error, code):
+    class Bridge:
+        async def get_world_sdf(self, name):
+            raise error
+
+    monkeypatch.setattr(lifecycle, "get_bridge", lambda: Bridge())
+    monkeypatch.setattr(lifecycle, "resolve_world", lambda name: "lab")
+    result = await lifecycle.world_save(str(tmp_path / "out.sdf"))
+    assert result.error_code == code
+    assert not (tmp_path / "out.sdf").exists()
+    if code == "WORLD_NOT_FOUND":
+        assert result.data["available_worlds"] == ["other"]
+
+
+# -- the real backend's shared bridge, without ROS ----------------------------
+
+
+@pytest.fixture
+def fake_ros(monkeypatch):
+    class Connection:
+        attempts = 0
+        fail = 0
+
+        def connect(self, timeout=10.0):
+            type(self).attempts += 1
+            if type(self).attempts <= self.fail:
+                raise RuntimeError("ROS2 is not up yet")
+
+        def get_node(self):
+            if type(self).attempts <= self.fail:
+                raise RuntimeError("not connected")
+            return object()
+
+        def disconnect(self):
+            pass
+
+    class Bridge:
+        def __init__(self, node, config=None, world="default"):
+            self.world = world
+
+        def destroy(self):
+            pass
+
+    monkeypatch.setenv("GAZEBO_BACKEND", "modern")
+    monkeypatch.setenv("GAZEBO_WORLD_NAME", "configured")
+    monkeypatch.setattr(_bridge_helper, "ConnectionManager", Connection)
+    monkeypatch.setattr(_bridge_helper, "GazeboBridgeNode", Bridge)
+    return Connection
+
+
+def test_failed_first_connection_is_retried(fake_ros):
+    fake_ros.fail = 1
+    with pytest.raises(GazeboMCPError):
+        _bridge_helper.get_bridge()
+    assert _bridge_helper.get_bridge().world == "configured"
+    assert fake_ros.attempts == 2
+
+
+def test_failed_bridge_construction_disconnects(fake_ros, monkeypatch):
+    closed = []
+    monkeypatch.setattr(fake_ros, "disconnect", lambda self: closed.append(self))
+
+    def broken(*args, **kwargs):
+        raise GazeboNotRunningError("nothing there")
+
+    monkeypatch.setattr(_bridge_helper, "GazeboBridgeNode", broken)
+    with pytest.raises(GazeboNotRunningError):
+        _bridge_helper.build_fresh_bridge()
+    assert len(closed) == 1
+
+
+def test_every_session_bridge_follows_the_active_world(fake_ros):
+    shared = _bridge_helper.get_bridge()
+    mine, theirs = _bridge_helper.build_fresh_bridge(), _bridge_helper.build_fresh_bridge()
+    token = _bridge_helper.set_current_bridge(mine)
+    try:
+        _bridge_helper.set_active_world("lab")
+    finally:
+        _bridge_helper.reset_current_bridge(token)
+    assert [b.world for b in (shared, mine, theirs)] == ["lab"] * 3
+    _bridge_helper.set_active_world(None)
+    assert [b.world for b in (shared, mine, theirs)] == ["configured"] * 3

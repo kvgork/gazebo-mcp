@@ -196,6 +196,7 @@ class TestResetSimulation:
         """Test resetting simulation in real mode."""
         mock_bridge = Mock()
         mock_bridge.reset_simulation.return_value = True
+        mock_bridge.get_simulation_stats.return_value = {"simulation_time": 0.0}
 
         with patch.object(simulation_tools, 'use_real_gazebo', return_value=True):
             with patch.object(simulation_tools, 'get_bridge', return_value=mock_bridge):

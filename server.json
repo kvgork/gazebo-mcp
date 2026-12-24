@@ -27,7 +27,7 @@
         {
           "name": "GAZEBO_WORLD_NAME",
           "description": "Name of the Gazebo world to operate on.",
-          "default": "default",
+          "default": "empty",
           "isRequired": false
         },
         {

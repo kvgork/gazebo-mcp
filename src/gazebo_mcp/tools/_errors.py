@@ -5,12 +5,25 @@ A typed error keeps its own code and suggestions, so callers can tell a stopped
 Gazebo from a missing bridge or a wrong world name.
 """
 
+from gazebo_mcp.bridge.gz_cli import MAX_STEPS
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import (
     GazeboMCPError,
     StepIncompleteError,
     WorldNotFoundError,
 )
+
+
+def too_many_steps(steps: int) -> OperationResult | None:
+    """The refusal of a step count above ``MAX_STEPS``, else ``None``."""
+    if steps <= MAX_STEPS:
+        return None
+    return OperationResult(
+        success=False,
+        error=f"steps must be at most {MAX_STEPS}, got {steps}",
+        error_code="INVALID_ARGUMENT",
+        suggestions=["Step in several smaller requests; nothing was stepped"],
+    )
 
 
 def fail(e: Exception, default_code: str, **data) -> OperationResult:

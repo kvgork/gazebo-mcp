@@ -156,20 +156,31 @@ async def actuate_wrench(
     persistent: bool = False,
     world: str | None = None,
 ) -> OperationResult:
-    """Apply a wrench (force + torque) to an entity via the wrench topic."""
+    """Apply a wrench (force + torque) to an entity via the wrench topic.
+
+    ``force`` and ``torque`` in the result are the values sent, after the safety
+    limits (``clamped``). No backend honours ``duration``: a wrench lasts one
+    physics step, or until cleared when ``persistent``.
+    """
     try:
         world = resolve_world(world)
         b = get_bridge()
+        sent: dict = {}
         ok = await b.apply_wrench_topic(
             entity, "", (fx, fy, fz), (tx, ty, tz), duration, persistent,
-            world=world,
+            world=world, sent=sent,
         )
         data = {
             "entity": entity,
             "applied": ok,
-            "force": [fx, fy, fz],
-            "torque": [tx, ty, tz],
-            "duration": duration,
+            "force": sent.get("force", [fx, fy, fz]),
+            "torque": sent.get("torque", [tx, ty, tz]),
+            "requested_force": [fx, fy, fz],
+            "requested_torque": [tx, ty, tz],
+            "clamped": sent.get("clamped", False),
+            "duration": None,
+            "duration_requested": duration,
+            "duration_honoured": False,
             "persistent": persistent,
             "world": world,
         }
@@ -260,12 +271,15 @@ async def actuate_joint(
                     )
 
         b = get_bridge()
-        ok = await b.command_joint(model, joint, mode, value, world=world)
+        sent: dict = {}
+        ok = await b.command_joint(model, joint, mode, value, world=world, sent=sent)
         data = {
             "model": model,
             "joint": joint,
             "mode": mode,
-            "value": value,
+            "value": sent.get("value", value),
+            "requested_value": value,
+            "clamped": sent.get("clamped", False),
             "applied": ok,
             "world": world,
         }
@@ -471,15 +485,19 @@ async def actuate_joint_trajectory(
         # (defence-in-depth; the tool already rejected out-of-range above). When
         # joint_names is None the trajectory carries no mapping -> both are None
         # and behaviour is unchanged (backward-compatible).
+        sent: dict = {}
         ok = await b.command_joint_trajectory(
             model,
             points,
             world=world,
             limits=(limits if joint_names is not None else None),
             joint_names=joint_names,
+            sent=sent,
         )
         data = {
             "model": model,
+            "points_sent": sent.get("points", points),
+            "clamped": sent.get("clamped", False),
             "applied": ok,
             "num_points": len(points) if points else 0,
             "world": world,

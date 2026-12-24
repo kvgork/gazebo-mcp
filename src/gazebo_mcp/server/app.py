@@ -16,6 +16,7 @@ Surface
 - ``GAZEBO_SIM_TOOLS=1`` adds 5 ``sim_*`` shims.
 """
 
+import asyncio
 import base64
 import inspect
 import json
@@ -24,6 +25,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
+import anyio
 from mcp.server.fastmcp import Context, FastMCP, Image
 from mcp.types import TextContent, ToolAnnotations
 
@@ -63,12 +65,13 @@ _logger = get_logger("fastmcp_app")
 # every HTTP request without an ``Mcp-Session-Id`` falls back to it too.
 _DEFAULT_SESSION_KEY = "default"
 _SESSIONS_KEY = "sessions"
+_PENDING_KEY = "pending"  # session ids whose GazeboSession is being built
+_OWNED_KEY = "owned"  # session ids served by one run of the lifespan
 
-# Per-server cap on the live HTTP-session registry (P3 #2/#5). mcp 1.27.1 exposes
-# NO per-HTTP-session teardown callback into the FastMCP lifespan context, so a
-# long-lived server would otherwise accumulate one GazeboSession per distinct
-# Mcp-Session-Id forever. This cap is the leak guard: on overflow we evict the
-# oldest (insertion-order = LRU-ish) session and aclose() its bridge.
+# Per-server cap on the live HTTP-session registry (P3 #2/#5). A session is closed
+# when its lifespan ends, but a client that never ends its session keeps it open.
+# This cap is the leak guard: on overflow we evict the least recently used session
+# and aclose() its bridge.
 MAX_HTTP_SESSIONS = 64
 
 LIFECYCLE_TOOL_NAMES = frozenset(
@@ -197,49 +200,47 @@ def _has_progress_token(ctx: Context | None) -> bool:
 
 @asynccontextmanager
 async def app_lifespan(server: FastMCP):
-    """Initialize the per-session registry; close every session on shutdown.
+    """Give this run access to the server's sessions; close its own on exit.
 
-    The yielded value becomes ``ctx.request_context.lifespan_context`` for every
-    tool/resource call on this server (a *per-server* singleton dict shared
-    across all MCP sessions — verified empirically on mcp 1.27.1). It holds:
+    The SDK enters this once per MCP session (``Server.run``), so the registry
+    lives on ``server`` and the yielded dict, which becomes
+    ``ctx.request_context.lifespan_context``, only points at it:
 
-    - ``"sessions"``: ``dict[str(Mcp-Session-Id) -> GazeboSession]`` — populated
-      lazily by ``get_session(ctx)`` on first access per HTTP session.
-    - ``"default"``: the single shared ``GazeboSession`` used by stdio (the
-      default transport, one implicit session) and by any HTTP request that
-      carries no ``Mcp-Session-Id``.
+    - ``"sessions"``: ``dict[str(Mcp-Session-Id) -> GazeboSession]``, shared by all
+      runs and populated lazily by ``get_session(ctx)``.
+    - ``"default"``: the ``GazeboSession`` over the process singleton, used by
+      stdio and by any HTTP request that carries no ``Mcp-Session-Id``.
 
     Resilient startup (P0-B): ``GazeboSession.create()`` never raises on a down
     backend, so ``tools/list`` works even when Gazebo is not yet up.
 
-    Teardown: the code after ``yield`` runs on the lowlevel server's lifespan
-    shutdown (the SDK enters this as an ``async with`` — see
-    ``mcp.server.lowlevel.server.Server.run``). mcp 1.27.1 exposes no per-HTTP-
-    session teardown callback into the FastMCP lifespan-context state, so we
-    close every cached session here on server shutdown (mock = no-op-safe).
-
-    The managed Gazebo is deliberately NOT stopped here: the SDK enters this
-    lifespan once per session, so a closing HTTP session would kill the world of
-    the others. Its supervisor stops it when the server process ends.
+    The managed Gazebo is deliberately NOT stopped here: a closing HTTP session
+    would kill the world of the others. Its supervisor stops it when the server
+    process ends.
     """
+    shared = vars(server).setdefault("_gazebo_sessions", {_SESSIONS_KEY: {}, _PENDING_KEY: {}})
     # The default/stdio session binds to the process singleton so the lean tools
     # (which call get_bridge() directly) and this session share one world.
     default_session = await GazeboSession.create(use_singleton=True)
-    registry: dict = {_SESSIONS_KEY: {}, _DEFAULT_SESSION_KEY: default_session}
+    registry: dict = {**shared, _DEFAULT_SESSION_KEY: default_session, _OWNED_KEY: set()}
     try:
         yield registry
     finally:
-        # Close per-session bridges first, then the shared/default one.
-        for sid, session in list(registry[_SESSIONS_KEY].items()):
-            try:
-                await session.aclose()
-            except Exception as e:  # noqa: BLE001 — best-effort teardown
-                _logger.warning("Session aclose failed", session_id=sid, error=str(e))
-        registry[_SESSIONS_KEY].clear()
-        try:
-            await default_session.aclose()
-        except Exception as e:  # noqa: BLE001 — best-effort teardown
-            _logger.warning("Default session aclose failed", error=str(e))
+        # A terminated session is cancelled; its bridge must be released anyway.
+        with anyio.CancelScope(shield=True):
+            for sid in registry[_OWNED_KEY]:
+                if (task := registry[_PENDING_KEY].get(sid)) is not None:
+                    await asyncio.wait([task])
+                if (session := registry[_SESSIONS_KEY].pop(sid, None)) is not None:
+                    await _close_session(session, sid)
+            await _close_session(default_session, _DEFAULT_SESSION_KEY)
+
+
+async def _close_session(session: GazeboSession, session_id: str) -> None:
+    try:
+        await session.aclose()
+    except Exception as e:  # noqa: BLE001 — best-effort teardown
+        _logger.warning("Session aclose failed", session_id=session_id, error=str(e))
 
 
 def _session_id_from_ctx(ctx: Context | None) -> str | None:
@@ -298,35 +299,35 @@ async def get_session(ctx: Context | None) -> GazeboSession:
     # outside the server run loop) → synthesize a one-off session over the
     # process singleton so callers always get a usable bridge.
     if registry is None:
-        return await GazeboSession.create()
+        return await GazeboSession.create(use_singleton=True)
 
     session_id = _session_id_from_ctx(ctx)
     if session_id is None:
         return registry[_DEFAULT_SESSION_KEY]
 
     sessions: dict = registry[_SESSIONS_KEY]
-    session = sessions.get(session_id)
-    if session is None:
-        # Bound the registry (P3 #2/#5): mcp 1.27.1 has NO per-HTTP-session
-        # teardown hook, so evict the oldest (insertion-order) session and close
-        # its bridge before inserting a new one once we hit the cap.
-        while len(sessions) >= MAX_HTTP_SESSIONS:
-            old_sid, old_session = next(iter(sessions.items()))
-            del sessions[old_sid]
-            try:
-                await old_session.aclose()
-            except Exception as e:  # noqa: BLE001 — best-effort eviction
-                _logger.warning(
-                    "Evicted-session aclose failed", session_id=old_sid, error=str(e)
-                )
-            _logger.info(
-                "Evicted oldest HTTP session (cap reached)",
-                evicted=old_sid,
-                cap=MAX_HTTP_SESSIONS,
-            )
-        session = await GazeboSession.create()
-        sessions[session_id] = session
-        _logger.info("Created per-session GazeboSession", session_id=session_id)
+    pending: dict = registry.setdefault(_PENDING_KEY, {})
+    registry.setdefault(_OWNED_KEY, set()).add(session_id)
+    if (session := sessions.pop(session_id, None)) is not None:
+        sessions[session_id] = session  # most recently used goes last
+        return session
+
+    # One task per id: concurrent first requests must not build two bridges.
+    task = pending.get(session_id)
+    if task is None:
+        task = pending[session_id] = asyncio.create_task(_new_session(sessions, session_id))
+        task.add_done_callback(lambda _: pending.pop(session_id, None))
+    return await asyncio.shield(task)
+
+
+async def _new_session(sessions: dict, session_id: str) -> GazeboSession:
+    session = await GazeboSession.create()
+    sessions[session_id] = session
+    _logger.info("Created per-session GazeboSession", session_id=session_id)
+    while len(sessions) > MAX_HTTP_SESSIONS:
+        old_sid = next(iter(sessions))
+        await _close_session(sessions.pop(old_sid), old_sid)
+        _logger.info("Evicted HTTP session (cap reached)", evicted=old_sid, cap=MAX_HTTP_SESSIONS)
     return session
 
 
@@ -347,6 +348,7 @@ def _register_lifecycle_tools(mcp: FastMCP) -> None:
         PATH. One managed world at a time; end it with world_stop. record_path records into
         a new or empty directory. with_ros_bridge is needed to spawn, move and remove
         models. missing_systems lists world plugins the file lacks and what that disables.
+        warnings lists what could not be checked and errors gz logged. timeout: at most 600 s.
         """
         return await _lifecycle_call(
             ctx,
@@ -364,7 +366,10 @@ def _register_lifecycle_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(annotations=_DESTRUCTIVE)
     async def world_stop(ctx: Context | None = None) -> dict:
-        """Stop the Gazebo this server started (never any other); unsaved state is lost."""
+        """Stop the Gazebo this server started (never any other), also one still starting;
+        unsaved state is lost. If it had already crashed, returns MANAGED_WORLD_DIED with its
+        last log lines.
+        """
         return await _lifecycle_call(ctx, lambda: _to_dict(_lifecycle.world_stop()))
 
     @mcp.tool(annotations=_WRITE)
@@ -382,6 +387,7 @@ def _register_lifecycle_tools(mcp: FastMCP) -> None:
         sdf_path: str | None = None, sdf: str | None = None, ctx: Context | None = None
     ) -> dict:
         """Check a world file or an SDF string (pass exactly one) without starting anything.
+        valid is null when it cannot be decided, e.g. model:// or Fuel URIs (see unresolved).
         Without gz only the XML is checked (see validator).
         """
         return await _lifecycle_call(
@@ -500,7 +506,10 @@ def build_app(transport: str = "stdio") -> FastMCP:
         world: str | None = None,
         ctx: Context | None = None,
     ) -> dict:
-        """Spawn a model from SDF/URDF XML at a pose; fails if it does not appear in the scene."""
+        """Spawn a model from SDF/URDF XML at a pose; fails if it does not appear in the scene.
+        verified is false when that cannot be checked (e.g. lights, actors). SDF may load
+        plugins (code) into the simulator.
+        """
         return await _with_session_bridge(
             ctx,
             lambda: _to_dict(
@@ -534,7 +543,9 @@ def build_app(transport: str = "stdio") -> FastMCP:
         world: str | None = None,
         ctx: Context | None = None,
     ) -> dict:
-        """Set the pose of an existing model (MODEL_NOT_FOUND if absent)."""
+        """Set the pose of an existing model (MODEL_NOT_FOUND if absent). On a paused world the
+        pose is read back; verified is false when it was not, as on a running world.
+        """
         return await _with_session_bridge(
             ctx,
             lambda: _to_dict(
@@ -579,7 +590,8 @@ def build_app(transport: str = "stdio") -> FastMCP:
         """Apply a force and torque to a model. Needs your own ROS bridge for the wrench
         topic and the ApplyLinkWrench world system. On a real Gazebo it acts for one
         physics step (topic /world/<world>/wrench), or with persistent=true until
-        actuate_clear_wrench (.../wrench/persistent); duration is ignored there.
+        actuate_clear_wrench (.../wrench/persistent); duration is not honoured. The result has
+        the values sent, after limits.
         """
         return await _with_session_bridge(
             ctx,
@@ -620,7 +632,8 @@ def build_app(transport: str = "stdio") -> FastMCP:
         ctx: Context | None = None,
     ) -> dict:
         """Command one joint (mode pos, vel or force), checked against the model manifest.
-        Needs your own ROS bridge for the joint command topics.
+        Needs your own ROS bridge for the joint command topics. The result has the value
+        sent, after limits.
         """
         return await _with_session_bridge(
             ctx,
@@ -641,7 +654,8 @@ def build_app(transport: str = "stdio") -> FastMCP:
     ) -> dict:
         """Command a joint trajectory [{positions, time_from_start}, ...]. Needs your own ROS
         bridge for the joint trajectory topic. joint_names (aligned to positions) enables
-        per-waypoint limit checks; without it only shape and timing are checked.
+        per-waypoint limit checks; without it only shape and timing are checked. The result
+        has the points sent, after limits.
         """
         return await _with_session_bridge(
             ctx,
@@ -662,7 +676,7 @@ def build_app(transport: str = "stdio") -> FastMCP:
         ctx: Context | None = None,
     ) -> dict:
         """List sensors, optionally of one type. response_format "concise" keeps only name,
-        topic, type and health.
+        topic, type and health. active is null when it cannot be determined.
         """
         return await _with_session_bridge(
             ctx,
@@ -769,7 +783,8 @@ def build_app(transport: str = "stdio") -> FastMCP:
         ctx: Context | None = None,
     ) -> dict:
         """Reset the world, keeping it paused or running as it was. Removes models spawned at
-        runtime. models_only keeps the sim clock. A real world that this server did not
+        runtime. models_only keeps the sim clock; on a real Gazebo it is NOT_IMPLEMENTED. A
+        real world that this server did not
         start returns UNMANAGED_WORLD unless confirm_unmanaged=true: ask the user first.
         """
         return await _with_session_bridge(

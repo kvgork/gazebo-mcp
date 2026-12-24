@@ -71,8 +71,8 @@ def _coerce_response_format(response_format: str) -> str:
 def _deprecated(name: str, replacement: str) -> OperationResult:
     """Build the structured deprecation result for a flag-gated legacy tool.
 
-    Returned only when ``GAZEBO_LEGACY_TOOLS=0``; the default (flag ON) keeps the
-    real tool body running so existing tests stay green.
+    Returned only when ``GAZEBO_LEGACY_TOOLS=0`` is set explicitly; otherwise the
+    real tool body runs.
     """
     return OperationResult(
         success=False,
@@ -83,13 +83,13 @@ def _deprecated(name: str, replacement: str) -> OperationResult:
 
 
 def _deprecation_guard(name: str, replacement: str) -> OperationResult | None:
-    """Emit the visible deprecation warning, and hard-stop only if flag is OFF.
+    """Emit the visible deprecation warning, and hard-stop only on an explicit ``0``.
 
     The ``_logger.warning`` fires at call time REGARDLESS of the
-    ``GAZEBO_LEGACY_TOOLS`` flag, so the deprecation is visible even on the
-    default (flag ON) path where the real body still runs. Returns the
-    ``DEPRECATED_TOOL`` result ONLY when ``GAZEBO_LEGACY_TOOLS=0`` (hard-stub),
-    else ``None`` (caller proceeds to run its real body unchanged).
+    ``GAZEBO_LEGACY_TOOLS`` value. Returns the ``DEPRECATED_TOOL`` result ONLY
+    when ``GAZEBO_LEGACY_TOOLS=0`` (hard-stub), else ``None`` (caller runs its
+    real body). The MCP server registers these tools only with
+    ``GAZEBO_LEGACY_TOOLS=1``, so the hard-stop only affects direct Python calls.
     """
     _logger.warning(f"{name} is deprecated; use {replacement}")
     if os.getenv("GAZEBO_LEGACY_TOOLS", "1") == "0":

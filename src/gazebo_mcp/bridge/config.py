@@ -23,7 +23,7 @@ class GazeboConfig:
 
     Environment Variables:
     - GAZEBO_BACKEND: 'classic', 'modern', 'auto', 'mock', or 'sim_interfaces' (default: modern)
-    - GAZEBO_WORLD_NAME: Default world name for Modern (default: 'default')
+    - GAZEBO_WORLD_NAME: Default world name for Modern (default: 'empty')
     - GAZEBO_TIMEOUT: Service call timeout in seconds (default: 5.0)
     - GAZEBO_SIM_INTERFACES_NS: REP-2018 service namespace for the sim_interfaces
       backend (default: '/gz_server' — the ros_gz_sim gzserver component)
@@ -185,7 +185,7 @@ class GazeboConfig:
 
         return GazeboConfig(
             backend=None,  # Read from GAZEBO_BACKEND
-            world_name=os.getenv('GAZEBO_WORLD_NAME', 'default'),
+            world_name=os.getenv('GAZEBO_WORLD_NAME', 'empty'),
             timeout=_env_float('GAZEBO_TIMEOUT', '5.0'),
             own_world=os.getenv('GAZEBO_OWN_WORLD', '0').lower() in ('1', 'true', 'yes'),
             step_size=_env_float('GAZEBO_STEP_SIZE', '0.001'),

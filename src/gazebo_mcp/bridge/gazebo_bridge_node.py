@@ -614,11 +614,7 @@ class GazeboBridgeNode:
             try:
                 if getattr(self.adapter, "has_state_snapshot", False) is True:
                     states = self._run_async(self.adapter.get_entity_states(world=world))
-                    models = [
-                        ModelState(name=name, pose=pose)
-                        for name, pose in states.items()
-                        if name != "ground_plane"
-                    ]
+                    models = [ModelState(name=name, pose=pose) for name, pose in states.items()]
                     self.logger.info("Retrieved model list", count=len(models), world=world)
                     return models
 
@@ -630,10 +626,6 @@ class GazeboBridgeNode:
                 # (full state retrieval would require get_entity_state per model)
                 models = []
                 for name in entity_names:
-                    # Skip ground_plane and other static models:
-                    if name == "ground_plane":
-                        continue
-
                     # Get full state for this entity:
                     try:
                         state_dict = self._run_async(
@@ -1131,6 +1123,11 @@ class GazeboBridgeNode:
         reset = self.adapter.reset_world if models_only else self.adapter.reset_simulation
         return await reset(world=world or self.world)
 
+    async def get_physics(self, world: str | None = None) -> dict[str, Any] | None:
+        """Current physics settings; ``None`` when the backend cannot read them."""
+        read = getattr(self.adapter, "get_physics", None)
+        return None if read is None else await read(world=world or self.world)
+
     async def set_physics(
         self,
         step_size: float | None = None,
@@ -1180,6 +1177,7 @@ class GazeboBridgeNode:
         duration: float = 0.0,
         persistent: bool = False,
         world: str | None = None,
+        sent: dict | None = None,
     ) -> bool:
         """
         Apply a wrench to an entity via the wrench topic (async passthrough).
@@ -1192,6 +1190,7 @@ class GazeboBridgeNode:
             duration: Duration in seconds (0.0 = single application)
             persistent: If True the wrench persists until cleared
             world: Target world name (default: self.world)
+            sent: Filled with the "force" and "torque" sent after clamping, and "clamped"
 
         Returns:
             True if applied/recorded successfully; False if rate-throttled
@@ -1215,7 +1214,14 @@ class GazeboBridgeNode:
             return False
 
         # 2) magnitude caps (clamp in place, or raise in strict mode).
+        requested = (tuple(force), tuple(torque))
         force, torque = enforce_wrench(force, torque, duration, persistent, self._bounds)
+        if sent is not None:
+            sent.update(
+                force=list(force),
+                torque=list(torque),
+                clamped=(tuple(force), tuple(torque)) != requested,
+            )
 
         # 3) persistent-wrench cap — registering a NEW (entity, world) beyond the
         #    cap raises ActuationBoundsExceeded (requires an explicit clear first).
@@ -1275,6 +1281,7 @@ class GazeboBridgeNode:
         world: str | None = None,
         *,
         limits: tuple[float, float] | None = None,
+        sent: dict | None = None,
     ) -> bool:
         """
         Command a single joint in pos/vel/force mode (async passthrough).
@@ -1290,6 +1297,7 @@ class GazeboBridgeNode:
                 existing callers (e.g. the tool layer, which enforces manifest
                 pos limits itself) are unaffected; when supplied, a pos command
                 is clamped to (or, in strict mode, rejected against) this range.
+            sent: Filled with the "value" sent after clamping, and "clamped"
 
         Returns:
             True if applied/recorded successfully. In strict mode an over-limit
@@ -1301,7 +1309,10 @@ class GazeboBridgeNode:
         # vel-mode -> ±max_joint_velocity, force/effort -> ±max_joint_effort,
         # pos -> clamp to `limits` when provided. Clamps in place, or raises in
         # strict mode.
+        requested = value
         value = enforce_joint(model, joint, mode, value, limits, self._bounds)
+        if sent is not None:
+            sent.update(value=value, clamped=value != requested)
         return await self.adapter.command_joint(
             model=model, joint=joint, mode=mode, value=value, world=world
         )
@@ -1314,6 +1325,7 @@ class GazeboBridgeNode:
         *,
         limits=None,
         joint_names=None,
+        sent: dict | None = None,
     ) -> bool:
         """
         Command a joint trajectory for a model (async passthrough).
@@ -1335,6 +1347,7 @@ class GazeboBridgeNode:
                 controller maps each position to the NAMED joint rather than by
                 positional default order. Keyword-only, default None (unchanged
                 behaviour for callers that omit it).
+            sent: Filled with the "points" sent after clamping, and "clamped"
 
         Returns:
             True if applied/recorded successfully. In strict mode an over-limit
@@ -1359,9 +1372,18 @@ class GazeboBridgeNode:
         # Actuation-bounds backstop BEFORE the adapter call (SAFETY-CRITICAL):
         # reject non-finite positions always; clamp (or raise, strict) finite
         # positions to per-joint limits when supplied. Returns clamped points.
+        requested = points
         points = enforce_trajectory(
             model, points, limits, self._bounds, joint_names=joint_names
         )
+        if sent is not None:
+            sent.update(
+                points=points,
+                clamped=any(
+                    a["positions"] != b["positions"]
+                    for a, b in zip(requested, points, strict=True)
+                ),
+            )
         return await self.adapter.command_joint_trajectory(
             model=model, points=points, world=world, joint_names=joint_names
         )
@@ -1510,6 +1532,9 @@ class GazeboBridgeNode:
         try:
             from sensor_msgs.msg import JointState
 
+            def _value(values, index):
+                return float(values[index]) if index < len(values) else None
+
             def _callback(msg):
                 try:
                     data_queue.put_nowait(
@@ -1517,17 +1542,11 @@ class GazeboBridgeNode:
                             "joints": [
                                 {
                                     "name": name,
-                                    "position": float(pos),
-                                    "velocity": float(vel),
-                                    "effort": float(eff),
+                                    "position": _value(msg.position, index),
+                                    "velocity": _value(msg.velocity, index),
+                                    "effort": _value(msg.effort, index),
                                 }
-                                for name, pos, vel, eff in zip(
-                                    msg.name,
-                                    list(msg.position) or [0.0] * len(msg.name),
-                                    list(msg.velocity) or [0.0] * len(msg.name),
-                                    list(msg.effort) or [0.0] * len(msg.name),
-                                    strict=True,
-                                )
+                                for index, name in enumerate(msg.name)
                             ],
                             "topic": topic_name,
                             "timestamp": datetime.utcnow().isoformat() + "Z",

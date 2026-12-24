@@ -37,6 +37,19 @@ _START_SUGGESTIONS = {
     ],
 }
 _WORLD_SUFFIXES = (".sdf", ".world")
+MAX_TIMEOUT_S = 600.0
+# Failures of world_save that keep their own code: there is no world to save from,
+# or no way to reach one. Everything else is WORLD_SAVE_FAILED.
+_SAVE_CODES = frozenset(
+    {
+        "GAZEBO_NOT_RUNNING",
+        "WORLD_NOT_FOUND",
+        "MANAGED_WORLD_DIED",
+        "ROS2_NOT_CONNECTED",
+        "GZ_CLI_NOT_FOUND",
+        "NOT_IMPLEMENTED",
+    }
+)
 
 
 def _refuse(code: str, message: str, *suggestions: str, **data) -> OperationResult:
@@ -77,9 +90,12 @@ def _invalid_sdf(path: str, messages: list[str]) -> OperationResult:
 
 def _bad_timeout(timeout: float) -> OperationResult | None:
     # A NaN or infinite deadline never expires and would block world_stop for good.
-    if math.isfinite(timeout) and timeout > 0:
+    if math.isfinite(timeout) and 0 < timeout <= MAX_TIMEOUT_S:
         return None
-    return _refuse("INVALID_ARGUMENT", f"timeout must be a positive number, got {timeout}")
+    return _refuse(
+        "INVALID_ARGUMENT",
+        f"timeout must be a positive number of at most {MAX_TIMEOUT_S:g} seconds, got {timeout}",
+    )
 
 
 def _start_failed(error: gz_process.GzStartError) -> OperationResult:
@@ -150,7 +166,7 @@ async def world_start(
         if gz_cli.gz_bin() is None:
             return fail(GzCliNotFoundError(), "GZ_CLI_NOT_FOUND")
         checked = await asyncio.to_thread(gz_cli.validate_sdf, path)
-        if not checked["valid"]:
+        if checked["valid"] is False:
             return _invalid_sdf(path, checked["messages"])
         try:
             gz_process.world_name_from_sdf(path)
@@ -183,11 +199,22 @@ async def world_start(
                 "ros_bridge": handle.bridge_pid is not None,
                 "ready_after_s": handle.ready_after_s,
                 "missing_systems": missing,
-                "warnings": list(handle.warnings),
+                "warnings": _unchecked(checked) + list(handle.warnings),
             },
         )
     except Exception as e:
         return fail(e, "WORLD_START_FAILED")
+
+
+def _unchecked(checked: dict) -> list[str]:
+    """What a warning must say when the file could not be fully checked."""
+    if checked["valid"] is not None:
+        return []
+    if unresolved := checked.get("unresolved"):
+        return [
+            "gz sdf -k could not check the whole file; unresolved URIs: " + ", ".join(unresolved)
+        ]
+    return ["gz sdf -k could not check the file: " + "; ".join(checked["messages"])]
 
 
 async def _mock_start(path: str, paused: bool, record_path: str | None) -> OperationResult:
@@ -254,7 +281,8 @@ async def world_stop() -> OperationResult:
         stopped = await asyncio.to_thread(gz_process.get_process_manager().stop)
         # Also when nothing ran: a world that died by itself is no longer the default.
         set_active_world(None)
-        if not stopped["stopped"]:
+        died = stopped.get("died", False)
+        if not stopped["stopped"] and not died:
             return _no_managed_world()
         recording = None
         if stopped["record_path"] is not None:
@@ -265,6 +293,19 @@ async def world_stop() -> OperationResult:
             "forced": stopped["forced"],
             "recording": recording,
         }
+        if died:
+            code, tail = stopped["exit_code"], stopped["log_tail"]
+            data.update(stopped=True, exit_code=code, log_tail=tail)
+            return _refuse(
+                "MANAGED_WORLD_DIED",
+                f"World '{data['world']}' had already ended by itself (exit code {code}). "
+                "Nothing is left to stop; do not call world_stop again."
+                + (f" Last log lines:\n{tail}" if tail else ""),
+                "Read the log lines, then start it again with world_start",
+                **data,
+            )
+        if stopped.get("cancelled_start"):
+            data["cancelled_start"] = True
         if recording is not None and recording["tlog_bytes"] == 0:
             return _refuse(
                 "RECORDING_EMPTY",
@@ -312,7 +353,14 @@ async def world_save(output_path: str, world: str | None = None) -> OperationRes
             data["mock"] = True
         return OperationResult(success=True, data=data)
     except Exception as e:
-        return fail(e, "WORLD_SAVE_FAILED")
+        return _save_failed(e)
+
+
+def _save_failed(error: Exception) -> OperationResult:
+    result = fail(error, "WORLD_SAVE_FAILED")
+    if result.error_code not in _SAVE_CODES:
+        result.error_code = "WORLD_SAVE_FAILED"
+    return result
 
 
 async def world_replay(

@@ -9,7 +9,7 @@ known moment (``observed_at_iterations``).
 import math
 
 from gazebo_mcp.tools._bridge_helper import get_bridge, resolve_world
-from gazebo_mcp.tools._errors import fail
+from gazebo_mcp.tools._errors import fail, too_many_steps
 from gazebo_mcp.tools.scene import CONTACT_DETAIL_KEYS, MAX_CONTACTS
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import NoContactSensorsError
@@ -138,6 +138,11 @@ async def _step(bridge, steps: int, world: str, include_contacts: bool) -> tuple
             "contacts_error": None if topics else "NO_CONTACT_SENSORS",
             "contacts_truncated": len(result["contacts"]) > MAX_CONTACTS,
         }
+        if not topics:
+            contacts["contacts_note"] = (
+                "only default contact topic names are searched; a sensor with a "
+                "custom <topic> is not found"
+            )
         contacts.update({key: result[key] for key in CONTACT_DETAIL_KEYS if key in result})
         return result["step"], contacts
     return await bridge.step(steps, world=world), {
@@ -166,6 +171,8 @@ async def world_step_observe(
             return _invalid("INVALID_EXPECT", str(e))
         if not isinstance(steps, int) or isinstance(steps, bool) or steps < 1:
             return _invalid("INVALID_ARGUMENT", f"steps must be an integer >= 1, got {steps!r}")
+        if refusal := too_many_steps(steps):
+            return refusal
         if models is not None and not (
             isinstance(models, list) and all(isinstance(m, str) for m in models)
         ):
@@ -187,7 +194,8 @@ async def world_step_observe(
         data = {
             "steps": steps,
             "sim_time": step.get("sim_time"),
-            "paused": step.get("paused", True),
+            "paused": step.get("paused"),
+            **({"overshoot": step["overshoot"]} if "overshoot" in step else {}),
             "observed_at_iterations": step.get("iterations"),
             "world": world,
             "states": {name: snapshot[name] for name in selected if name in snapshot},

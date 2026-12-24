@@ -127,9 +127,9 @@ def test_no_binary():
     # conftest makes gz_bin() return None.
     assert gz_cli.run_gz(["topic", "-l"], 1.0) is None
     assert gz_cli.world_stats("probe") is None
-    assert gz_cli.list_worlds() == []
-    assert gz_cli.topic_list() == []
-    assert gz_cli.contact_topics("probe") == []
+    assert gz_cli.list_worlds() is None
+    assert gz_cli.topic_list() is None
+    assert gz_cli.contact_topics("probe") is None
     assert gz_cli.world_control("probe", pause=True) is False
     assert gz_cli.scene_model_names("probe") is None
     assert gz_cli.pose_snapshot("probe") is None
@@ -151,7 +151,10 @@ def test_run_gz_real_process_timeout_and_missing_binary(monkeypatch):
 def test_timeout_or_silence(monkeypatch, stdout):
     fake_gz(monkeypatch, stdout)
     assert gz_cli.world_stats("probe") is None
-    assert gz_cli.topic_list() == []
+    # A listing that printed nothing and succeeded is empty; a timeout is unknown.
+    expected = None if stdout is None else []
+    assert gz_cli.topic_list() == expected
+    assert gz_cli.list_worlds() == expected
     assert gz_cli.scene_model_names("probe") is None
     assert gz_cli.pose_snapshot("probe") is None
     assert gz_cli.camera_frame("/x") is None
@@ -314,6 +317,7 @@ def test_validate_sdf_xml_only(tmp_path):
         "valid": True,
         "messages": [],
         "validator": "xml-only",
+        "unresolved": [],
     }
     result = gz_cli.validate_sdf(str(broken))
     assert result["valid"] is False and result["messages"]
@@ -326,6 +330,7 @@ def test_validate_sdf_with_gz(monkeypatch):
         "valid": True,
         "messages": [],
         "validator": "gz sdf -k",
+        "unresolved": [],
     }
     assert calls == [["sdf", "-k", "w.sdf"]]
 
@@ -338,10 +343,62 @@ def test_validate_sdf_with_gz(monkeypatch):
 def test_validate_sdf_timeout(monkeypatch):
     fake_gz(monkeypatch, None)
     assert gz_cli.validate_sdf("w.sdf") == {
-        "valid": False,
+        "valid": None,
         "messages": ["gz sdf -k timed out"],
         "validator": "gz sdf -k",
+        "unresolved": [],
     }
+
+
+def test_failed_listing_is_not_empty(monkeypatch):
+    fake_gz(monkeypatch, "", returncode=1)
+    assert gz_cli.topic_list() is None
+    assert gz_cli.list_worlds() is None
+
+
+# Real `gz sdf -k` output (sdformat 14), which puts its two loggers on one line.
+_CALLBACK = (
+    "\x1b[1;31mError [Utils.cc:176]\x1b[0m Tried to use callback in sdf::findFile(), but the "
+    "callback is empty.  Did you call sdf::setFindCallback()?"
+)
+_NO_URI = (
+    'Error Code 14: [/sdf/world[@name="w"]/include[0]/uri:/w.sdf:L2]: '
+    "Msg: Unable to find uri[model://x]\n"
+)
+
+
+@pytest.mark.parametrize(
+    "extra, valid",
+    [
+        ("", None),
+        ("Error Code 9: Msg: Error reading element <world>\n", None),
+        ("Error Code 5: Msg: Invalid light type with a value of [nope].\n", False),
+    ],
+)
+def test_validate_sdf_with_unresolved_uris(monkeypatch, extra, valid):
+    fake_gz(monkeypatch, "", returncode=255, stderr=_CALLBACK + _NO_URI + extra)
+    result = gz_cli.validate_sdf("w.sdf")
+    assert result["valid"] is valid
+    assert result["unresolved"] == ["model://x"]
+
+
+def test_validate_sdf_reading_error_alone_is_invalid(monkeypatch):
+    stderr = "Error Code 9: Msg: Error reading element <world>\n"
+    fake_gz(monkeypatch, "", returncode=255, stderr=stderr)
+    assert gz_cli.validate_sdf("w.sdf")["valid"] is False
+
+
+def test_long_capture_reads_only_the_tail(monkeypatch, tmp_path):
+    """A camera records megabytes; the whole file must not be parsed into memory."""
+    code = (
+        "print('{\"a\": 1}')\nprint('{\"b\": \"' + 'x' * 3_000_000 + '\"}')\n"
+        "print('{\"a\":', flush=True)\ntime.sleep(30)"
+    )
+    handle = stream(monkeypatch, tmp_path, code)
+    monkeypatch.setattr(
+        gz_cli, "parse_last_json_object", lambda text: pytest.fail("parsed the whole capture")
+    )
+    assert len(gz_cli.collect_subscription(handle, settle=1.0)["b"]) == 3_000_000
 
 
 # PNG.

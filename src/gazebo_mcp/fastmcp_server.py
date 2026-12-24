@@ -17,9 +17,17 @@ Transports (P3)
 Host/port are applied to FastMCP via ``mcp.settings.host`` / ``mcp.settings.port``
 (the values ``run_streamable_http_async`` reads to configure uvicorn on mcp
 1.27.1). ``--stdio`` ignores host/port.
+
+The SDK's DNS-rebinding protection stays on: only requests whose ``Host`` header
+names localhost are served, whatever ``--host`` binds. To serve other names (a
+remote client, or a proxy that forwards its ``Host``), list them in
+``GAZEBO_MCP_ALLOWED_HOSTS``, comma separated. An entry without a port allows
+that name with or without any port; ``name:port`` allows exactly that. The
+``Origin`` check is unchanged, so browser pages from other origins stay rejected.
 """
 
 import argparse
+import os
 
 from gazebo_mcp.utils.logger import get_logger
 
@@ -68,6 +76,20 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _extra_allowed_hosts() -> list[str]:
+    """``Host`` header values named in ``GAZEBO_MCP_ALLOWED_HOSTS``."""
+    hosts = []
+    for entry in os.getenv("GAZEBO_MCP_ALLOWED_HOSTS", "").split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        hosts.append(entry)
+        # No port given ("name", "[::1]"): the SDK needs ":*" to accept any port.
+        if ":" not in entry or entry.endswith("]"):
+            hosts.append(f"{entry}:*")
+    return hosts
+
+
 def main(argv=None):
     """Run the unified FastMCP Gazebo MCP server (stdio by default)."""
     args = _build_parser().parse_args(argv)
@@ -84,6 +106,12 @@ def main(argv=None):
         mcp.settings.host = args.host
         mcp.settings.port = args.port
 
+        extra_hosts = _extra_allowed_hosts()
+        security = mcp.settings.transport_security
+        if extra_hosts and security is not None:
+            security.allowed_hosts = [*security.allowed_hosts, *extra_hosts]
+        accepted = ", ".join(security.allowed_hosts) if security is not None else "any"
+
         # HTTP auth/bind safety (#4/#14): the Streamable-HTTP transport serves
         # every tool (incl. actuation: wrenches, joint commands, trajectories)
         # with NO authentication. Warn loudly at startup; warn LOUDER if bound to
@@ -94,14 +122,17 @@ def main(argv=None):
             f"Streamable-HTTP serves {tool_count} tools (incl. actuation) with NO "
             f"authentication; bound to {bind}. Do not expose beyond localhost "
             f"without a proxy/auth. Lifecycle tools (start/stop/save/replay a world) "
-            f"are off unless GAZEBO_MCP_ALLOW_LIFECYCLE=1."
+            f"are off unless GAZEBO_MCP_ALLOW_LIFECYCLE=1. Accepted Host headers: "
+            f"{accepted}; add others with GAZEBO_MCP_ALLOWED_HOSTS."
         )
         if args.host not in ("127.0.0.1", "localhost", "::1"):
             _logger.warning(
                 f"!!! INSECURE BIND !!! {base_warning} Host {args.host!r} is "
-                f"NON-LOOPBACK: this server is reachable from OTHER machines with "
-                f"ZERO authentication and can actuate the simulation. Put it behind "
-                f"a reverse proxy with auth, or bind --host 127.0.0.1."
+                f"NON-LOOPBACK: OTHER machines can connect to this port with ZERO "
+                f"authentication. The Host header check is not access control (a "
+                f"client can send any accepted value), so they can actuate the "
+                f"simulation. Put it behind a reverse proxy with auth, or bind "
+                f"--host 127.0.0.1."
             )
         else:
             _logger.warning(base_warning)

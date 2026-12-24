@@ -1,7 +1,7 @@
 """
 P3 sensor resources — ``gz://sensor/{name}`` (notify-then-poll, bare ping).
 
-This module exposes each sensor's latest sample as an MCP **resource template**
+This module exposes a fresh sample of each sensor as an MCP **resource template**
 ``gz://sensor/{name}`` on the unified FastMCP app, and wires the
 ``resources/subscribe`` → ``notifications/resources/updated`` → ``resources/read``
 ("notify-then-poll") round-trip.
@@ -14,10 +14,9 @@ Resolution per ``resources/read``
    mock sensors: ``lidar_front``/``camera_rgb``/``imu_sensor``/``gps_sensor`` on
    ``/scan``/``/camera/image_raw``/``/imu``/``/gps/fix``). An unknown name raises
    (the SDK maps it to a resource error).
-3. If the session has a cached subscription sample for that uri (set by a prior
-   fetch under an active subscription), serve it; otherwise fetch a fresh
-   one-shot via ``await bridge.sensor_snapshot(topic)``, cache it if subscribed,
-   and return it.
+3. Fetch a fresh one-shot via ``await bridge.sensor_snapshot(topic)`` — on
+   every read, subscribed or not, because no background producer refreshes a
+   cache. A sample that cannot be taken (e.g. a paused world) fails the read.
 4. The returned JSON payload is **capped** (``MAX_SAMPLE_JSON_BYTES``) so a
    pathological sample never overruns the transport — a too-large sample is
    replaced by a small ``{"error": "SAMPLE_TOO_LARGE", ...}`` envelope.
@@ -25,11 +24,11 @@ Resolution per ``resources/read``
 Notify-then-poll contract (HONEST, bare ping carries NO data)
 -------------------------------------------------------------
 - ``resources/subscribe(gz://sensor/<name>)`` records intent in
-  ``session.subscriptions[uri]`` as a :class:`SensorSub` (latest-sample cache +
+  ``session.subscriptions[uri]`` as a :class:`SensorSub` (last sample fetched +
   ``subscribed`` flag + the resolved topic). It then performs an initial fetch
   and emits ONE ``notifications/resources/updated`` carrying ONLY the bare URI
-  (no payload). The client reacts by issuing ``resources/read`` to pull the
-  cached sample.
+  (no payload). The client reacts by issuing ``resources/read``, which takes a
+  new sample.
 - ``notify_sensor_updated(session, ctx, name)`` is the server-side trigger used
   to push a fresh sample to a subscriber: it re-fetches, updates the cache, and
   emits the bare-URI ping. (The mock backend has no async sensor stream, so
@@ -80,16 +79,16 @@ MAX_SAMPLE_JSON_BYTES = 256_000
 
 @dataclass
 class SensorSub:
-    """Per-session subscription cache for one ``gz://sensor/<name>`` uri.
+    """Per-session subscription record for one ``gz://sensor/<name>`` uri.
 
     Attributes:
         name: The sensor name (e.g. ``imu_sensor``).
         topic: The resolved sensor topic (e.g. ``/imu``).
-        latest: The latest cached sample dict (``None`` until first fetch).
+        latest: The last sample fetched (``None`` until first fetch). Reads never
+            serve it.
         subscribed: ``True`` once ``resources/subscribe`` registered intent;
             flipped to ``False`` by ``resources/unsubscribe``. The entry is kept
-            (not deleted) on unsubscribe so a stale cached sample can still be
-            read, mirroring the honest notify-then-poll contract.
+            (not deleted) on unsubscribe and keeps the resolved topic.
     """
 
     name: str
@@ -155,12 +154,9 @@ async def _fetch_sample(bridge: Any, topic: str) -> dict:
 
 
 async def _resolve_sample(ctx: Context | None, name: str) -> dict:
-    """Resolve the sample for sensor ``name`` for the current request.
+    """Take a fresh sample of sensor ``name`` for the current request.
 
-    Uses the per-session subscription cache when present (and the entry already
-    holds a sample); otherwise fetches a fresh one-shot from the session bridge.
-    On an active subscription the freshly fetched sample is written back into the
-    cache. Raises ``KeyError`` for an unknown sensor name (→ resource error).
+    Raises ``KeyError`` for an unknown sensor name (→ resource error).
     """
     # Lazy import avoids an import cycle (app → resources → app).
     from gazebo_mcp.server.app import get_session
@@ -171,18 +167,11 @@ async def _resolve_sample(ctx: Context | None, name: str) -> dict:
         # Backend was down at create time; surface a structured, capped error.
         raise RuntimeError("sensor bridge unavailable for this session")
 
-    uri = _URI_PREFIX + name
-    sub = session.subscriptions.get(uri)
-    if isinstance(sub, SensorSub):
-        if sub.latest is not None:
-            return sub.latest
-        sample = await _fetch_sample(bridge, sub.topic)
-        sub.latest = sample
-        return sample
-
-    # No subscription entry → resolve the topic and fetch one-shot.
-    topic = await _name_to_topic(bridge, name)
-    return await _fetch_sample(bridge, topic)
+    sub = session.subscriptions.get(_URI_PREFIX + name)
+    if not isinstance(sub, SensorSub):
+        return await _fetch_sample(bridge, await _name_to_topic(bridge, name))
+    sub.latest = await _fetch_sample(bridge, sub.topic)
+    return sub.latest
 
 
 async def notify_sensor_updated(
@@ -223,11 +212,11 @@ def register_sensor_resources(mcp: FastMCP) -> None:
     """Register the ``gz://sensor/{name}`` resource + subscribe/unsubscribe wiring.
 
     - ``@mcp.resource("gz://sensor/{name}")``: a resource template whose read
-      returns the session's latest (capped JSON) sample for sensor ``{name}``.
+      takes a fresh (capped JSON) sample for sensor ``{name}``.
     - ``mcp._mcp_server.subscribe_resource()``: records subscription intent in
       the session, performs an initial fetch, and emits the initial bare ping.
     - ``mcp._mcp_server.unsubscribe_resource()``: flips the cache entry's
-      ``subscribed`` flag off (keeps the stale sample readable).
+      ``subscribed`` flag off.
 
     FastMCP 1.27.1 does not auto-wire subscribe/unsubscribe, so we register the
     handlers on the underlying low-level server (``mcp._mcp_server``). See the
@@ -238,15 +227,15 @@ def register_sensor_resources(mcp: FastMCP) -> None:
     @mcp.resource(
         "gz://sensor/{name}",
         name="gz_sensor",
-        title="Gazebo sensor latest sample",
+        title="Gazebo sensor sample",
         description=(
-            "Latest cached sample for the named Gazebo sensor "
+            "A sample of the named Gazebo sensor, taken when read "
             "(lidar_front/camera_rgb/imu_sensor/gps_sensor). JSON, payload-capped."
         ),
         mime_type="application/json",
     )
     async def sensor_resource(name: str, ctx: Context = None) -> str:  # type: ignore[assignment]
-        """Return the latest sample for sensor ``{name}`` as capped JSON."""
+        """Return a fresh sample of sensor ``{name}`` as capped JSON."""
         try:
             sample = await _resolve_sample(ctx, name)
         except KeyError as e:
@@ -282,7 +271,7 @@ def register_sensor_resources(mcp: FastMCP) -> None:
         sub.topic = topic
         sub.subscribed = True
         # Initial fetch + bare ping so a subscriber gets an immediate updated
-        # signal and can poll the cached sample.
+        # signal and can read the sensor.
         await notify_sensor_updated(session, ctx, name)
 
     @mcp._mcp_server.unsubscribe_resource()

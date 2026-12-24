@@ -437,9 +437,9 @@ class ClassicGazeboAdapter(GazeboInterface):
 
         return WorldInfo(
             name=world,  # Classic doesn't report world name
-            sim_time=0.0,  # Would need /clock topic
+            sim_time=None,  # unknown: would need the /clock topic
             models=models,
-            paused=False  # Would need to track state
+            paused=None  # unknown: Classic reports no pause state
         )
 
     async def pause_simulation(self, world: str = "default") -> bool:

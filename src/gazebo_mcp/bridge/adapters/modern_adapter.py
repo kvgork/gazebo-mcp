@@ -8,6 +8,7 @@ Uses ros_gz_interfaces package for ROS 2 integration.
 import asyncio
 import contextlib
 import functools
+import threading
 import time
 from typing import Any
 
@@ -30,14 +31,18 @@ from ...utils.exceptions import (
     WorldPausedError,
 )
 from ...utils.logger import get_logger
-from .. import gz_cli
+from .. import gz_cli, gz_process
 from ..gazebo_interface import EntityPose, EntityTwist, GazeboInterface, WorldInfo
+from ._spin import SPIN_LOCK
 
 # How long a new subscriber gets to be discovered before anything is stepped.
 SUBSCRIBE_SETTLE_S = 0.5
 MAX_SUBSCRIPTIONS = 16
 # A contact topic writes about 1.6 KB per step, so only the end of a long step is recorded.
 MAX_CAPTURE_STEPS = 500
+# A camera writes a frame per sensor period (about 1.2 MB at 640x480), not per step,
+# so far more steps are recorded: enough for a period of 10 s at 1 ms steps.
+MAX_CAMERA_CAPTURE_STEPS = 10_000
 # How long a running world is watched for contacts.
 CONTACT_WINDOW_S = 1.0
 # A contact last reported longer (sim time) before the end of a window has ended.
@@ -58,6 +63,50 @@ TOPIC_INFO_TIMEOUT_S = 8.0
 SUBSCRIBER_TIMEOUT_S = 3.0
 
 _clock = time.monotonic
+# Not ``asyncio.sleep``: waiting for another session must not run faster than real time.
+_lock_wait = asyncio.sleep
+
+# Process wide: every HTTP session has its own adapter and event loop.
+_WORLD_LOCKS: dict[str, threading.Lock] = {}
+# Physics settings this server sent, which Gazebo cannot report back.
+_PHYSICS_SET: dict[tuple, dict[str, float]] = {}
+
+
+def _physics_key(world: str) -> tuple:
+    """A restarted managed world has a new process, so old settings do not carry over."""
+    handle = gz_process.get_process_manager().handle
+    return (world, None if handle is None else handle.pid)
+
+
+def _require_step_count(steps: int) -> None:
+    if steps < 1:
+        raise ValueError("steps must be >= 1")
+    if steps > gz_cli.MAX_STEPS:
+        raise GazeboMCPError(
+            f"steps must be at most {gz_cli.MAX_STEPS}, got {steps}",
+            "INVALID_ARGUMENT",
+            ["Step in several smaller requests"],
+        )
+
+
+def _step_deadline(steps: int) -> float:
+    return _clock() + max(STEP_MIN_CAP_S, steps * STEP_CAP_PER_STEP_S)
+
+
+def _mark_advanced(error: Exception, steps_completed: int, iterations: int) -> None:
+    """Record on ``error`` that the world moved before the operation failed."""
+    error.steps_completed = steps_completed
+    error.observed_at_iterations = iterations
+
+
+def _no_contact_sensors(world: str, model: str | None) -> NoContactSensorsError:
+    error = NoContactSensorsError(world, model)
+    error.message += (
+        " (only default topic names, .../sensor/S/contact, are searched; "
+        "a sensor with a custom <topic> is not found)"
+    )
+    error.args = (error.message,)
+    return error
 
 
 class ModernGazeboAdapter(GazeboInterface):
@@ -90,9 +139,6 @@ class ModernGazeboAdapter(GazeboInterface):
         self._spawn_clients: dict[str, Any] = {}
         self._delete_clients: dict[str, Any] = {}
         self._set_pose_clients: dict[str, Any] = {}
-        # One lock per (event loop, world): overlapping steps would count each other's.
-        self._locks: dict[tuple, asyncio.Lock] = {}
-
         # Pose readback (P0-B-real): read the NAME-CARRYING gz-transport Pose_V
         # directly (see get_entity_states). The earlier
         # ros_gz TFMessage-bridge + child_frame_id cache is gone — that bridge
@@ -165,14 +211,31 @@ class ModernGazeboAdapter(GazeboInterface):
         if stats is not None:
             return stats
         worlds = await self._cli(gz_cli.list_worlds)
-        if world in worlds:
+        # A failed listing says nothing about whether Gazebo runs.
+        if worlds is None or world in worlds:
             raise GazeboTimeoutError(f"read statistics of world '{world}'", 3.0)
         if worlds:
             raise WorldNotFoundError(world, worlds)
         raise GazeboNotRunningError(f"No running Gazebo world '{world}' found")
 
-    def _world_lock(self, world: str) -> asyncio.Lock:
-        return self._locks.setdefault((asyncio.get_running_loop(), world), asyncio.Lock())
+    @contextlib.asynccontextmanager
+    async def _world_lock(self, world: str):
+        """Overlapping steps would count each other's, also across sessions."""
+        lock = _WORLD_LOCKS.setdefault(world, threading.Lock())
+        # Polled, so that no event loop blocks and a cancelled waiter holds nothing.
+        while not lock.acquire(blocking=False):
+            await _lock_wait(0.02)
+        try:
+            yield
+        finally:
+            lock.release()
+
+    async def _topics(self) -> list[str]:
+        """All gz topics; a running world always has some, so none means a failed read."""
+        topics = await self._cli(gz_cli.topic_list, timeout=TOPIC_LIST_TIMEOUT_S)
+        if not topics:
+            raise GazeboTimeoutError("list topics", TOPIC_LIST_TIMEOUT_S)
+        return topics
 
     # Helper conversion methods
 
@@ -214,18 +277,21 @@ class ModernGazeboAdapter(GazeboInterface):
         """
         import rclpy
 
-        # Wait for service (blocking but fast, acceptable before dispatching)
-        if not client.wait_for_service(timeout_sec=self.timeout):
+        loop = asyncio.get_running_loop()
+        wait = functools.partial(client.wait_for_service, timeout_sec=self.timeout)
+        if not await loop.run_in_executor(None, wait):
             raise RosBridgeUnavailableError(getattr(client, "srv_name", operation_name))
 
         # Submit async call
         future = client.call_async(request)
 
         # Run the blocking spin in a thread pool so the event loop stays responsive
-        loop = asyncio.get_event_loop()
-
         def _spin():
-            rclpy.spin_until_future_complete(self.node, future, timeout_sec=self.timeout)
+            with SPIN_LOCK:
+                if not future.done():
+                    rclpy.spin_until_future_complete(
+                        self.node, future, timeout_sec=self.timeout
+                    )
 
         await loop.run_in_executor(None, _spin)
 
@@ -296,8 +362,7 @@ class ModernGazeboAdapter(GazeboInterface):
             raise GazeboServiceError("spawn_entity", str(e)) from e
 
         # Lights and actors are not listed as models, so they cannot be checked.
-        is_model = any(tag in sdf for tag in ("<model", "<robot", "<include"))
-        if is_model and not await self._scene_shows(world, name, present=True):
+        if gz_cli.spawns_model(sdf) and not await self._scene_shows(world, name, present=True):
             raise ModelSpawnError(
                 name, "Gazebo accepted the request, but the model did not appear in the scene"
             )
@@ -571,17 +636,23 @@ class ModernGazeboAdapter(GazeboInterface):
         """
         return await self._reset(world, "all", "reset_simulation")
 
-    async def reset_world(self, world: str = "default") -> bool:
+    async def reset_world(
+        self,
+        world: str = "default"
+    ) -> bool:
         """
-        Reset the models of a Modern Gazebo world; the pause state is preserved.
+        Models-only reset: not available on Modern Gazebo.
 
-        Args:
-            world: Target world name
+        gz Harmonic answers success to a ``model_only`` reset and changes nothing.
 
-        Returns:
-            True if reset successful
+        Raises:
+            GazeboMCPError: NOT_IMPLEMENTED, always.
         """
-        return await self._reset(world, "model_only", "reset_world")
+        raise GazeboMCPError(
+            "Modern Gazebo cannot reset only the models: it accepts the request and does nothing",
+            "NOT_IMPLEMENTED",
+            ["Use the full reset (world_reset with models_only=false), which also rewinds time"],
+        )
 
     async def _reset(self, world: str, kind: str, operation: str) -> bool:
         async with self._world_lock(world):
@@ -926,29 +997,36 @@ class ModernGazeboAdapter(GazeboInterface):
             progress_cb: Accepted for interface parity with the mock adapter; ignored.
 
         Returns:
-            ``{"sim_time", "steps", "paused": True, "iterations"}``
+            ``{"sim_time", "steps", "paused", "iterations"}``, plus ``overshoot``
+            when the world ran further than asked.
 
         Raises:
             StepIncompleteError: The iterations stopped advancing, or the overall
                 cap expired, before all steps were done.
         """
-        if steps < 1:
-            raise ValueError("steps must be >= 1")
+        _require_step_count(steps)
         async with self._world_lock(world):
-            baseline = await self._settle_paused(world, await self._require_world(world))
-            stats = await self._advance(world, baseline["iterations"], steps)
-        return self._step_result(stats, steps)
+            deadline = _step_deadline(steps)
+            baseline = await self._settle_paused(
+                world, await self._require_world(world), deadline
+            )
+            stats = await self._advance(world, baseline["iterations"], steps, deadline)
+        return self._step_result(stats, steps, baseline["iterations"])
 
     @staticmethod
-    def _step_result(stats: dict, steps: int) -> dict[str, Any]:
-        return {
+    def _step_result(stats: dict, steps: int, baseline: int) -> dict[str, Any]:
+        result = {
             "sim_time": stats["sim_time"],
             "steps": steps,
-            "paused": True,
+            "paused": stats["paused"],
             "iterations": stats["iterations"],
         }
+        overshoot = stats["iterations"] - baseline - steps
+        if overshoot > 0:
+            result["overshoot"] = overshoot
+        return result
 
-    async def _settle_paused(self, world: str, stats: dict) -> dict:
+    async def _settle_paused(self, world: str, stats: dict, deadline: float) -> dict:
         """
         Pause ``world`` and return statistics usable as a step baseline.
 
@@ -971,19 +1049,18 @@ class ModernGazeboAdapter(GazeboInterface):
             waited = _clock() - start
             if not seen_paused and waited >= PAUSE_TIMEOUT_S:
                 raise GazeboServiceError("step", f"World '{world}' did not pause")
-            if waited >= STEP_MIN_CAP_S:
+            if waited >= STEP_MIN_CAP_S or _clock() >= deadline:
                 raise GazeboServiceError(
                     "step", f"World '{world}' is still advancing from an earlier request"
                 )
             await asyncio.sleep(POLL_INTERVAL_S)
             stats = await self._cli(gz_cli.world_stats, world)
 
-    async def _advance(self, world: str, baseline: int, steps: int) -> dict:
+    async def _advance(self, world: str, baseline: int, steps: int, deadline: float) -> dict:
         """Send ``multi_step`` to a paused world and wait until it is done."""
         if not await self._cli(gz_cli.world_control, world, pause=True, multi_step=steps):
             raise GazeboServiceError("step", f"World '{world}' did not accept the step request")
         progressed = _clock()
-        cap = progressed + max(STEP_MIN_CAP_S, steps * STEP_CAP_PER_STEP_S)
         reached = baseline
         while True:
             stats = await self._cli(gz_cli.world_stats, world)
@@ -992,7 +1069,7 @@ class ModernGazeboAdapter(GazeboInterface):
                 reached, progressed = stats["iterations"], now
             if stats is not None and reached >= baseline + steps:
                 return stats
-            if now - progressed >= STEP_STALL_S or now >= cap:
+            if now - progressed >= STEP_STALL_S or now >= deadline:
                 raise StepIncompleteError(steps, reached - baseline)
             await asyncio.sleep(POLL_INTERVAL_S)
 
@@ -1014,14 +1091,14 @@ class ModernGazeboAdapter(GazeboInterface):
                 handles[topic] = handle
             yield handles
         finally:
+            # Synchronous: an anyio cancel scope cancels every await here again,
+            # which would leave listeners running. Kill and reap take milliseconds.
             for handle in handles.values():
-                await self._cli(gz_cli.close_subscription, handle)
+                gz_cli.close_subscription(handle)
 
     def _discard_subscription(self, opening: asyncio.Future) -> None:
         if not opening.cancelled() and opening.exception() is None and opening.result():
-            self._close_late = asyncio.ensure_future(
-                self._cli(gz_cli.close_subscription, opening.result())
-            )
+            gz_cli.close_subscription(opening.result())
 
     async def _collect(self, handles: dict) -> dict[str, dict | None]:
         """The last message of each subscription (``None``: nothing arrived)."""
@@ -1034,48 +1111,68 @@ class ModernGazeboAdapter(GazeboInterface):
         return dict(zip(handles, messages, strict=True))
 
     async def _step_capture(
-        self, steps: int, topics: list[str], world: str
+        self, steps: int, topics: list[str], world: str, record_last: int
     ) -> tuple[dict, dict[str, dict | None]]:
         """
         Step with subscribers on ``topics``; return the step result and last messages.
 
-        A message not stamped after the baseline is stale (a new camera
-        subscriber on a paused world receives the previous frame) and counts as
-        nothing received.
+        Only the last ``record_last`` steps are recorded. A message not stamped
+        after the baseline is stale (a new camera subscriber on a paused world
+        receives the previous frame) and counts as nothing received. An error
+        raised after stepping began says how far the world moved.
         """
-        if steps < 1:
-            raise ValueError("steps must be >= 1")
+        _require_step_count(steps)
         async with self._world_lock(world):
-            baseline = await self._settle_paused(world, await self._require_world(world))
-            unrecorded = max(0, steps - MAX_CAPTURE_STEPS)
+            deadline = _step_deadline(steps)
+            baseline = await self._settle_paused(
+                world, await self._require_world(world), deadline
+            )
+            first = baseline["iterations"]
+            unrecorded = max(0, steps - record_last)
             if unrecorded:
                 try:
-                    stats = await self._advance(world, baseline["iterations"], unrecorded)
+                    stats = await self._advance(world, first, unrecorded, deadline)
                 except StepIncompleteError as e:
-                    raise StepIncompleteError(steps, e.iterations_reached) from e
-                baseline = await self._settle_paused(world, stats)
+                    error = StepIncompleteError(steps, e.iterations_reached)
+                    _mark_advanced(error, e.iterations_reached, first + e.iterations_reached)
+                    raise error from e
+                baseline = await self._settle_paused(world, stats, deadline)
             async with self._subscriptions(topics) as handles:
                 await asyncio.sleep(SUBSCRIBE_SETTLE_S)
                 try:
                     stats = await self._advance(
-                        world, baseline["iterations"], steps - unrecorded
+                        world, baseline["iterations"], steps - unrecorded, deadline
                     )
                 except StepIncompleteError as e:
-                    raise StepIncompleteError(steps, unrecorded + e.iterations_reached) from e
-                messages = await self._collect(handles)
-        for topic, message in messages.items():
-            if message is not None:
-                stamp = await self._cli(gz_cli.message_stamp, message)
-                if stamp is None or stamp <= baseline["sim_time"]:
-                    messages[topic] = None
-        return self._step_result(stats, steps), messages
+                    reached = unrecorded + e.iterations_reached
+                    error = StepIncompleteError(steps, reached)
+                    _mark_advanced(error, reached, first + reached)
+                    raise error from e
+                try:
+                    messages = await self._collect(handles)
+                except Exception as e:
+                    _mark_advanced(e, steps, stats["iterations"])
+                    raise
+        try:
+            for topic, message in messages.items():
+                if message is not None:
+                    stamp = await self._cli(gz_cli.message_stamp, message)
+                    if stamp is None or stamp <= baseline["sim_time"]:
+                        messages[topic] = None
+        except Exception as e:
+            _mark_advanced(e, steps, stats["iterations"])
+            raise
+        return self._step_result(stats, steps, first), messages
 
     # --- Contacts and world export ---
 
     async def _contact_topics(self, world: str, model: str | None = None) -> list[str]:
-        return await self._cli(
+        topics = await self._cli(
             gz_cli.contact_topics, world, model, timeout=TOPIC_LIST_TIMEOUT_S
         )
+        if topics is None:
+            raise GazeboTimeoutError("list topics", TOPIC_LIST_TIMEOUT_S)
+        return topics
 
     async def _read_contacts(
         self, messages: dict[str, dict | None], topics: list[str], window_end: float
@@ -1121,7 +1218,7 @@ class ModernGazeboAdapter(GazeboInterface):
             raise WorldPausedError(suggestion=paused_hint)
         topics = await self._contact_topics(world, model)
         if not topics:
-            raise NoContactSensorsError(world, model)
+            raise _no_contact_sensors(world, model)
 
         async with self._subscriptions(topics) as handles:
             await asyncio.sleep(SUBSCRIBE_SETTLE_S)
@@ -1146,12 +1243,11 @@ class ModernGazeboAdapter(GazeboInterface):
 
         ``topics`` is empty when there is no contact sensor: nothing was observed.
         """
-        if steps < 1:
-            raise ValueError("steps must be >= 1")
+        _require_step_count(steps)
         await self._require_world(world)
         topics = await self._contact_topics(world)
         if topics:
-            step, messages = await self._step_capture(steps, topics, world)
+            step, messages = await self._step_capture(steps, topics, world, MAX_CAPTURE_STEPS)
         else:
             step, messages = await self.step(steps, world), {}
         return {"step": step, **await self._read_contacts(messages, topics, step["sim_time"])}
@@ -1164,6 +1260,30 @@ class ModernGazeboAdapter(GazeboInterface):
             raise GazeboServiceError("generate_world_sdf", f"World '{world}' returned no SDF")
         return sdf
 
+    async def get_physics(self, world: str = "default") -> dict[str, Any]:
+        """
+        Current ``step_size`` and ``rtf`` settings, each with its ``*_source``.
+
+        A running world reports its step size; Gazebo never reports the real-time
+        factor setting (only the measured one), so that comes from what this
+        server last set, else from the world's SDF. An unknown one is absent.
+        """
+        stats = await self._require_world(world)
+        current: dict[str, Any] = {}
+
+        def take(values: dict, source: str) -> None:
+            for key in ("step_size", "rtf"):
+                if key not in current and values.get(key) is not None:
+                    current[key], current[f"{key}_source"] = values[key], source
+
+        take({"step_size": stats["step_size"]}, "world statistics")
+        take(_PHYSICS_SET.get(_physics_key(world), {}), "last set by this server")
+        if "step_size" not in current or "rtf" not in current:
+            sdf = await self._cli(gz_cli.generate_world_sdf, world)
+            if sdf is not None:
+                take(gz_cli.parse_physics(sdf), "world SDF")
+        return current
+
     async def set_physics(
         self,
         step_size: float | None = None,
@@ -1173,12 +1293,9 @@ class ModernGazeboAdapter(GazeboInterface):
         """
         Set physics step size and/or real-time factor at runtime.
 
-        Applies via the NATIVE gz-transport ``/world/{world}/set_physics`` service
-        (``gz.msgs.Physics`` -> ``gz.msgs.Boolean``) by shelling out to the ``gz``
-        CLI (``ign`` fallback) — the same pattern as ``list_entities``.
-        ``ros_gz_interfaces`` has NO ``SetPhysics`` srv (verified 2026-07-04), so
-        there is no ROS-service path; we do NOT pretend success when the gz
-        service is unreachable.
+        Applies via the gz-transport ``/world/{world}/set_physics`` service
+        (``ros_gz_interfaces`` has no ``SetPhysics`` srv). Gazebo treats a field
+        that is left out as unset, so callers should pass both (``get_physics``).
 
         Args:
             step_size: Physics step size in seconds (optional)
@@ -1187,54 +1304,43 @@ class ModernGazeboAdapter(GazeboInterface):
 
         Returns:
             True iff the gz service accepted the change; False if nothing was
-            requested, or the gz service was unreachable (HONEST — the tool layer
-            surfaces ``applied=False`` rather than a fabricated True).
+            requested or it refused.
+
+        Raises:
+            GazeboTimeoutError: The service call got no answer.
         """
         if step_size is not None and step_size <= 0:
             raise ValueError("step_size must be positive")
         if rtf is not None and rtf <= 0:
             raise ValueError("rtf must be positive")
         if step_size is None and rtf is None:
-            return False  # nothing requested -> nothing applied (honest)
+            return False  # nothing requested -> nothing applied
+        await self._require_world(world)
 
+        sent = {}
         fields = []
         if step_size is not None:
+            sent["step_size"] = float(step_size)
             fields.append(f"max_step_size: {float(step_size)}")
         if rtf is not None:
+            sent["rtf"] = float(rtf)
             fields.append(f"real_time_factor: {float(rtf)}")
-        req = ", ".join(fields)
-
-        loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(None, self._gz_set_physics, world, req)
-
-    def _gz_set_physics(self, world: str, req: str) -> bool:
-        """Apply physics via the gz ``set_physics`` service. True iff accepted."""
-        import subprocess
-
-        service = f"/world/{world}/set_physics"
-        for cli in ("gz", "ign"):
-            try:
-                result = subprocess.run(
-                    [cli, "service", "-s", service,
-                     "--reqtype", "gz.msgs.Physics",
-                     "--reptype", "gz.msgs.Boolean",
-                     "--timeout", "3000", "--req", req],
-                    capture_output=True, text=True, timeout=self.timeout + 2.0,
-                )
-                if result.returncode != 0:
-                    continue
-                # gz prints "data: true" on success.
-                return "true" in result.stdout.lower()
-            except FileNotFoundError:
-                continue  # this CLI absent — try the next
-            except subprocess.TimeoutExpired:
-                self.logger.warning(f"set_physics timeout via {cli} for '{world}'")
-                continue
-            except Exception as e:  # noqa: BLE001
-                self.logger.warning(f"set_physics error via {cli}: {e}")
-                continue
-        self.logger.warning(f"set_physics: gz service {service} unreachable — NOT applied")
-        return False
+        result = await self._cli(
+            gz_cli.run_gz,
+            [
+                "service", "-s", f"/world/{world}/set_physics",
+                "--reqtype", "gz.msgs.Physics",
+                "--reptype", "gz.msgs.Boolean",
+                "--timeout", "3000", "--req", ", ".join(fields),
+            ],
+            self.timeout + 2.0,
+        )
+        if result is None:
+            raise GazeboTimeoutError(f"set the physics of world '{world}'", self.timeout + 2.0)
+        if "data: true" not in result.stdout:
+            return False
+        _PHYSICS_SET.setdefault(_physics_key(world), {}).update(sent)
+        return True
 
     async def seed(self, value: int, world: str = "default") -> bool:
         """
@@ -1291,7 +1397,10 @@ class ModernGazeboAdapter(GazeboInterface):
 
         # Map a topic to a coarse sensor type by conventional naming.
         def _classify(topic: str) -> str | None:
-            t = topic.lower()
+            # The world's own name says nothing about the sensor.
+            t = topic.removeprefix(f"/world/{world}").lower()
+            if "/sensor/" in t and t.endswith("/contact"):
+                return "contact"
             if "scan" in t or "lidar" in t or "laser" in t:
                 return "lidar"
             if "image" in t or "camera" in t:
@@ -1302,13 +1411,10 @@ class ModernGazeboAdapter(GazeboInterface):
                 return "gps"
             return None
 
-        # A running world always has topics, so an empty list is a failed read.
-        topics = await self._cli(gz_cli.topic_list, timeout=TOPIC_LIST_TIMEOUT_S)
-        if not topics:
-            raise GazeboTimeoutError("list topics", TOPIC_LIST_TIMEOUT_S)
-
         sensors: list[dict[str, Any]] = []
-        for topic in topics:
+        for topic in await self._topics():
+            if topic.startswith("/world/") and not topic.startswith(f"/world/{world}/"):
+                continue
             stype = _classify(topic)
             if stype is None:
                 continue
@@ -1319,7 +1425,7 @@ class ModernGazeboAdapter(GazeboInterface):
                     "model": "",  # not resolvable from topic name alone
                     "topic": topic,
                     "frame_id": "",  # would come from scene info
-                    "active": True,  # present on the graph ⇒ assumed active
+                    "active": None,  # a topic does not show whether data flows
                     "specs": {},
                     "health": "unknown",  # best-effort: no live Hz check wired
                 }
@@ -1333,65 +1439,39 @@ class ModernGazeboAdapter(GazeboInterface):
 
     async def sensor_snapshot(self, topic: str, world: str = "default") -> dict[str, Any]:
         """
-        Read the latest sample on ``topic`` via a one-shot
+        Read the next sample on ``topic`` via a one-shot
         ``gz topic -e -n 1 --json-output``.
 
-        Uses ``--json-output`` (NOT the plain-text echo): the plain-text
-        ``gz topic -e`` hangs / mis-decodes on BINARY messages (Imu / LaserScan /
-        Image), confirmed live 2026-07-04. JSON output is text-safe and parses
-        into a structured per-field dict, so ``typed`` is True (the ``sample`` is
-        the message's fields, not an opaque blob). Falls back to a raw-text echo
-        (``typed: False``) only if the JSON cannot be parsed. Runs off the
-        event-loop thread (subprocess), matching ``get_entity_state``.
+        JSON output is used because the plain-text echo hangs on binary messages
+        (Imu / LaserScan / Image). Output that is not JSON is returned raw with
+        ``typed: False``.
 
         Raises:
-            KeyError: if the one-shot read yields nothing (treated as "no sensor
-                publishing on this topic").
-            WorldPausedError: if nothing was read because the world is paused.
+            KeyError: ``topic`` does not exist.
+            WorldPausedError: The world is paused, so a sample could only be stale.
+            GazeboTimeoutError: Nothing arrived, or the topics could not be listed.
         """
         paused = (await self._require_world(world))["paused"]
-        loop = asyncio.get_event_loop()
-        sample = await loop.run_in_executor(None, self._gz_snapshot, topic)
-        if sample is None:
-            if paused:
-                raise WorldPausedError()
-            # Nothing came back: honestly signal "unknown/no sensor on this topic".
+        if topic not in await self._topics():
             raise KeyError(topic)
+        if paused:
+            raise WorldPausedError()
+        sample = await self._cli(self._gz_snapshot, topic)
+        if sample is None:
+            raise GazeboTimeoutError(f"read a sample from '{topic}'", self.timeout + 2.0)
         return sample
 
     def _gz_snapshot(self, topic: str) -> dict[str, Any] | None:
-        """One-shot ``gz topic -e -n 1 --json-output`` read of ``topic``.
-
-        Returns a typed ``{"topic","format":"gz-json","sample":<dict>,"typed":True}``
-        on success, a raw-text fallback (``typed:False``) if JSON parsing fails,
-        or ``None`` if nothing was read (topic silent / absent).
-        """
-        import subprocess
-
-        for cli in ("gz", "ign"):
-            try:
-                result = subprocess.run(
-                    [cli, "topic", "-e", "-n", "1", "--json-output", "-t", topic],
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout + 2.0,
-                )
-            except FileNotFoundError:
-                continue  # this CLI absent — try the next
-            except subprocess.TimeoutExpired:
-                self.logger.warning(f"Timeout reading one-shot sample on '{topic}' via {cli}")
-                return None
-            except Exception as e:  # noqa: BLE001 - best-effort read
-                self.logger.warning(f"Error reading '{topic}' via {cli}: {e}")
-                continue
-
-            if result.returncode == 0 and result.stdout.strip():
-                data = self._parse_last_json_object(result.stdout)
-                if data is None:  # non-JSON echo: honest raw fallback
-                    return {"topic": topic, "format": "gz-text", "raw": result.stdout,
-                            "typed": False}
-                return {"topic": topic, "format": "gz-json", "sample": data, "typed": True}
-        return None
+        """One-shot read of ``topic``; ``None`` when nothing was read."""
+        result = gz_cli.run_gz(
+            ["topic", "-e", "-n", "1", "--json-output", "-t", topic], self.timeout + 2.0
+        )
+        if result is None or result.returncode != 0 or not result.stdout.strip():
+            return None
+        data = self._parse_last_json_object(result.stdout)
+        if data is None:  # non-JSON echo: honest raw fallback
+            return {"topic": topic, "format": "gz-text", "raw": result.stdout, "typed": False}
+        return {"topic": topic, "format": "gz-json", "sample": data, "typed": True}
 
     @staticmethod
     def _parse_last_json_object(text: str) -> dict[str, Any] | None:
@@ -1439,12 +1519,11 @@ class ModernGazeboAdapter(GazeboInterface):
         """
         if step < 0:
             raise ValueError("step must be >= 0")
+        if step:
+            _require_step_count(step)
         max_width, max_height = (int(part) for part in resolution.lower().split("x"))
         stats = await self._require_world(world)
-        topics = await self._cli(gz_cli.topic_list, timeout=TOPIC_LIST_TIMEOUT_S)
-        if not topics:  # a running world always has topics, so the listing failed
-            raise GazeboTimeoutError("list topics", TOPIC_LIST_TIMEOUT_S)
-        if topic not in topics:
+        if topic not in await self._topics():
             raise KeyError(topic)
 
         if step == 0:
@@ -1456,152 +1535,123 @@ class ModernGazeboAdapter(GazeboInterface):
             # Read after the frame, which can take seconds of sim time to arrive.
             iterations = (await self._require_world(world))["iterations"]
         else:
-            result, messages = await self._step_capture(step, [topic], world)
+            result, messages = await self._step_capture(
+                step, [topic], world, MAX_CAMERA_CAPTURE_STEPS
+            )
             message = messages[topic]
             iterations = result["iterations"]
-        if message is None:
-            raise GazeboTimeoutError(f"capture a camera frame from '{topic}'", 5.0)
-
-        frame = await self._cli(gz_cli.decode_image, message)
-        width, height, rgb = await self._cli(
-            png.downsample_rgb,
-            frame["width"], frame["height"], frame["rgb"], max_width, max_height,
-        )
-        return {
-            "data": await self._cli(png.encode_rgb_png, width, height, rgb),
-            "format": "png",
-            "width": width,
-            "height": height,
-            "source_width": frame["width"],
-            "source_height": frame["height"],
-            "synthetic": False,
-            "backend": "modern",
-            "frame_sim_time": await self._cli(gz_cli.message_stamp, message),
-            "observed_at_iterations": iterations,
-        }
+        try:
+            if message is None:
+                error = GazeboTimeoutError(f"capture a camera frame from '{topic}'", 5.0)
+                error.recorded_steps = min(step, MAX_CAMERA_CAPTURE_STEPS)
+                raise error
+            frame = await self._cli(gz_cli.decode_image, message)
+            width, height, rgb = await self._cli(
+                png.downsample_rgb,
+                frame["width"], frame["height"], frame["rgb"], max_width, max_height,
+            )
+            return {
+                "data": await self._cli(png.encode_rgb_png, width, height, rgb),
+                "format": "png",
+                "width": width,
+                "height": height,
+                "source_width": frame["width"],
+                "source_height": frame["height"],
+                "synthetic": False,
+                "backend": "modern",
+                "frame_sim_time": await self._cli(gz_cli.message_stamp, message),
+                "observed_at_iterations": iterations,
+            }
+        except Exception as e:
+            if step:
+                _mark_advanced(e, step, iterations)
+            raise
 
     # -- gz parameter registry (P2-real): via the `gz param` CLI --------------
     # Harmonic exposes parameters on GZ-TRANSPORT, registry namespace
-    # `/world/<w>` (verified live 2026-07-04: `gz param -r /world/<w> -l`; the
-    # services are `/world/<w>/{list,get,set,declare}_parameter`, typed with
-    # gz.msgs — NOT the previously-guessed `/world/<w>/gz_parameters` +
-    # `rcl_interfaces` node, which never existed). We shell out to `gz param`
-    # (ign fallback), the same pattern as list_entities/set_physics. Most stock
-    # worlds DECLARE NO parameters, so param_list is honestly empty — a system/
-    # plugin must declare them. Never fabricate values.
+    # `/world/<w>` (verified live 2026-07-04: `gz param -r /world/<w> -l`). Most
+    # stock worlds declare no parameters, so an empty list is the norm.
 
     def _param_registry(self, world: str) -> str:
         return f"/world/{world}"
 
-    async def param_list(self, world: str = "default") -> list[str]:
-        """List declared parameters via ``gz param -r /world/<w> -l``.
-
-        Returns the parameter names (``[]`` when the world declares none, which is
-        the norm for a stock world — honest empty, never fabricated). ``[]`` also
-        on any CLI failure.
-        """
-        await self._require_world(world)
-        loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(None, self._gz_param_list, world)
-
-    def _gz_param_list(self, world: str) -> list[str]:
-        import subprocess
-
-        reg = self._param_registry(world)
-        for cli in ("gz", "ign"):
-            try:
-                result = subprocess.run(
-                    [cli, "param", "-r", reg, "-l"],
-                    capture_output=True, text=True, timeout=self.timeout + 2.0,
-                )
-                if result.returncode != 0:
-                    continue
-                if "No parameters available" in result.stdout:
-                    return []
-                names: list[str] = []
-                for line in result.stdout.splitlines():
-                    s = line.strip()
-                    # Skip blanks + the "Listing parameters, registry ..." header
-                    # + any "[type]"-style annotation lines.
-                    if not s or s.lower().startswith("listing parameters") or s.startswith("["):
-                        continue
-                    names.append(s.split()[0])
-                return sorted(names)
-            except FileNotFoundError:
-                continue
-            except subprocess.TimeoutExpired:
-                self.logger.warning(f"param_list timeout via {cli} for '{world}'")
-                continue
-            except Exception as e:  # noqa: BLE001
-                self.logger.warning(f"param_list error via {cli}: {e}")
-                continue
-        return []
-
-    async def param_get(self, name: str, world: str = "default") -> dict[str, Any]:
-        """Get one parameter via ``gz param -r /world/<w> -g -n <name>``.
-
-        Raises ``KeyError`` when the parameter is not declared / the CLI reports
-        no value (honest "unknown") — the common case on a stock world. On a hit,
-        returns ``{"name", "type", "value"}`` parsed best-effort from the CLI
-        output (found-value parsing is verified only once a param-declaring world
-        is available; the not-found path IS live-verified).
-        """
-        await self._require_world(world)
-        loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(None, self._gz_param_get, name, world)
+    async def _gz_param(self, world: str, operation: str, *args: str):
+        """``gz param`` on the registry of ``world``; its exit code proves nothing."""
+        result = await self._cli(
+            gz_cli.run_gz,
+            ["param", "-r", self._param_registry(world), *args],
+            self.timeout + 2.0,
+        )
         if result is None:
-            raise KeyError(name)
+            raise GazeboTimeoutError(operation, self.timeout + 2.0)
         return result
 
-    def _gz_param_get(self, name: str, world: str) -> dict[str, Any] | None:
-        import subprocess
+    def _param_failure(self, operation: str, output: str) -> GazeboError:
+        if "timed out" in output:
+            return GazeboTimeoutError(operation, self.timeout + 2.0)
+        return GazeboServiceError(operation, output.strip() or "no answer")
 
-        reg = self._param_registry(world)
-        for cli in ("gz", "ign"):
-            try:
-                result = subprocess.run(
-                    [cli, "param", "-r", reg, "-g", "-n", name],
-                    capture_output=True, text=True, timeout=self.timeout + 2.0,
-                )
-                if result.returncode != 0:
-                    return None  # not declared / error -> honest KeyError
-                out = result.stdout
-                if not out.strip() or "not found" in out.lower() or "no parameter" in out.lower():
-                    return None
-                # gz param -g output (verified live 2026-07-08):
-                #   Parameter type [gz_msgs.Double]
-                #   ------------------------------------------------
-                #   data: 7.25
-                #   ------------------------------------------------
-                # The value is the ``data:`` line (NOT splitlines()[-1], which is
-                # the trailing ``----`` separator — the old bug). Proto3 text
-                # format OMITS ``data:`` for a default/false value, so its absence
-                # means the type's default. Type is on the ``Parameter type [..]``
-                # line.
-                gz_type: str | None = None
-                data_val: str | None = None
-                for line in out.splitlines():
-                    s = line.strip()
-                    if s.startswith("Parameter type ["):
-                        gz_type = s[len("Parameter type ["):].rstrip("]")
-                    elif s.startswith("data:"):
-                        data_val = s[len("data:"):].strip()
-                if gz_type is None:
-                    return None  # not a recognizable param response
-                return {
-                    "name": name,
-                    "type": gz_type,
-                    "value": self._decode_param_value(gz_type, data_val),
-                }
-            except FileNotFoundError:
-                continue
-            except subprocess.TimeoutExpired:
-                self.logger.warning(f"param_get timeout via {cli} for '{name}'")
-                return None
-            except Exception as e:  # noqa: BLE001
-                self.logger.warning(f"param_get error via {cli}: {e}")
-                return None
-        return None
+    async def param_list(self, world: str = "default") -> list[str]:
+        """Declared parameter names (``[]`` when the world declares none, the norm).
+
+        Raises:
+            GazeboTimeoutError, GazeboServiceError: The list could not be read.
+        """
+        await self._require_world(world)
+        result = await self._gz_param(world, "param_list", "-l")
+        output = result.stdout + result.stderr
+        if (
+            result.returncode != 0
+            or "Error listing parameters" in output
+            or ("Listing parameters" not in output and "No parameters available" not in output)
+        ):
+            raise self._param_failure("param_list", output)
+        if "No parameters available" in output:
+            return []
+        names = []
+        for line in result.stdout.splitlines():
+            s = line.strip()
+            # Skip blanks, the header and "[type]" annotation lines.
+            if s and not s.lower().startswith("listing parameters") and not s.startswith("["):
+                names.append(s.split()[0])
+        return sorted(names)
+
+    async def param_get(self, name: str, world: str = "default") -> dict[str, Any]:
+        """``{"name", "type", "value"}`` of one parameter.
+
+        Raises:
+            KeyError: The parameter is not declared.
+            GazeboTimeoutError, GazeboServiceError: It could not be read.
+        """
+        await self._require_world(world)
+        result = await self._gz_param(world, "param_get", "-g", "-n", name)
+        # gz param -g output (verified live 2026-07-08):
+        #   Parameter type [gz_msgs.Double]
+        #   ------------------------------------------------
+        #   data: 7.25
+        #   ------------------------------------------------
+        # Proto3 text format omits ``data:`` for a default value.
+        gz_type: str | None = None
+        data_val: str | None = None
+        for line in result.stdout.splitlines():
+            s = line.strip()
+            if s.startswith("Parameter type ["):
+                gz_type = s[len("Parameter type ["):].rstrip("]")
+            elif s.startswith("data:"):
+                data_val = s[len("data:"):].strip()
+        if gz_type is None:
+            output = result.stdout + result.stderr
+            # gz 8 answers "unexpected error" for an undeclared parameter, so ask the list.
+            if "parameter not declared" in output or (
+                "Failed to get parameter" in output and name not in await self.param_list(world)
+            ):
+                raise KeyError(name)
+            raise self._param_failure("param_get", output)
+        return {
+            "name": name,
+            "type": gz_type,
+            "value": self._decode_param_value(gz_type, data_val),
+        }
 
     async def param_set(self, name: str, value: Any, world: str = "default") -> bool:
         """Set one parameter via ``gz param -r /world/<w> -s -n <name> -t <type> -m <msg>``.
@@ -1619,10 +1669,17 @@ class ModernGazeboAdapter(GazeboInterface):
         """
         await self._require_world(world)
         gz_type, gz_msg = self._param_set_encoding(value)
-        loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(
-            None, self._gz_param_set, name, gz_type, gz_msg, world
+        result = await self._gz_param(
+            world, "param_set", "-s", "-n", name, "-t", gz_type, "-m", gz_msg
         )
+        combined = (result.stdout + result.stderr).lower()
+        if "timed out" in combined:
+            raise GazeboTimeoutError("param_set", self.timeout + 2.0)
+        # An undeclared parameter prints both "Failed to set parameter"
+        # and "successfully set".
+        if result.returncode != 0 or "failed to set" in combined or "could not" in combined:
+            return False
+        return "successfully set" in combined
 
     @staticmethod
     def _param_set_encoding(value: Any) -> tuple:
@@ -1662,35 +1719,6 @@ class ModernGazeboAdapter(GazeboInterface):
         if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
             v = v[1:-1]
         return v.replace('\\"', '"').replace("\\\\", "\\")
-
-    def _gz_param_set(self, name: str, gz_type: str, gz_val: str, world: str) -> bool:
-        import subprocess
-
-        reg = self._param_registry(world)
-        for cli in ("gz", "ign"):
-            try:
-                result = subprocess.run(
-                    [cli, "param", "-r", reg, "-s", "-n", name, "-t", gz_type, "-m", gz_val],
-                    capture_output=True, text=True, timeout=self.timeout + 2.0,
-                )
-                combined = (result.stdout + result.stderr).lower()
-                # An undeclared parameter prints both "Failed to set parameter"
-                # and "successfully set".
-                if "failed to set" in combined:
-                    return False
-                if result.returncode != 0 or "could not" in combined or "error" in combined:
-                    continue
-                # Positive confirmation from the CLI ("Parameter successfully set!").
-                return "successfully set" in combined
-            except FileNotFoundError:
-                continue
-            except subprocess.TimeoutExpired:
-                self.logger.warning(f"param_set timeout via {cli} for '{name}'")
-                return False
-            except Exception as e:  # noqa: BLE001
-                self.logger.warning(f"param_set error via {cli}: {e}")
-                return False
-        return False
 
     def shutdown(self) -> None:
         """

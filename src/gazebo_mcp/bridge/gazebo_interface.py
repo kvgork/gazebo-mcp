@@ -26,11 +26,11 @@ class EntityTwist:
 
 @dataclass
 class WorldInfo:
-    """Common world information across backends."""
+    """Common world information across backends; ``None`` means unknown."""
     name: str
-    sim_time: float
+    sim_time: float | None
     models: list[str]
-    paused: bool
+    paused: bool | None
 
 
 class GazeboInterface(ABC):

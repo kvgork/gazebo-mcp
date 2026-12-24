@@ -70,13 +70,14 @@ async def sim_delete(name: str, world: str | None = None) -> OperationResult:
 async def sim_reset(world: str | None = None) -> OperationResult:
     """Reset the world to its initial state — REP-2018 ``reset_simulation`` shim.
 
-    Delegates to the bridge's synchronous ``reset_world`` in a worker thread. A
-    reset the bridge reports as failed is a failure here.
+    Delegates to the bridge's synchronous ``reset_simulation`` (the full reset:
+    Modern Gazebo ignores a models-only one) in a worker thread. A reset the
+    bridge reports as failed is a failure here.
     """
     try:
         world = resolve_world(world)
         b = get_bridge()
-        ok = await asyncio.to_thread(b.reset_world, world=world)
+        ok = await asyncio.to_thread(b.reset_simulation, world=world)
         data = {"reset": ok, "world": world}
         if not ok:
             return fail(RuntimeError(f"world '{world}' was not reset"), _SIM_OP_FAILED, **data)

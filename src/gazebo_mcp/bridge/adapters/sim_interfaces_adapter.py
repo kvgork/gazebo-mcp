@@ -58,6 +58,7 @@ from ..gazebo_interface import (
     GazeboInterface,
     WorldInfo,
 )
+from ._spin import SPIN_LOCK
 
 
 class SimInterfacesAdapter(GazeboInterface):
@@ -111,17 +112,21 @@ class SimInterfacesAdapter(GazeboInterface):
         blocking spin runs in a thread-pool executor so the event loop stays free."""
         import rclpy
 
-        if not client.wait_for_service(timeout_sec=self.timeout):
+        loop = asyncio.get_running_loop()
+        if not await loop.run_in_executor(
+            None, lambda: client.wait_for_service(timeout_sec=self.timeout)
+        ):
             raise GazeboNotRunningError(
                 f"REP-2018 service for {op} not available "
                 f"(is a simulation_interfaces backend running under "
                 f"'{self.service_ns}'?)"
             )
         future = client.call_async(request)
-        loop = asyncio.get_event_loop()
 
         def _spin():
-            rclpy.spin_until_future_complete(self.node, future, timeout_sec=self.timeout)
+            with SPIN_LOCK:
+                if not future.done():
+                    rclpy.spin_until_future_complete(self.node, future, timeout_sec=self.timeout)
 
         await loop.run_in_executor(None, _spin)
         if not future.done():
@@ -308,11 +313,10 @@ class SimInterfacesAdapter(GazeboInterface):
     async def get_world_properties(self, world: str = "default") -> WorldInfo:
         models = await self.list_entities(world)
         paused = await self._is_paused()
-        # REP-2018 core exposes no wall/sim clock via these services; report 0.0
-        # honestly rather than fabricate a time.
+        # REP-2018 core exposes no wall/sim clock via these services, so it is unknown.
         return WorldInfo(
             name=world or self.default_world,
-            sim_time=0.0,
+            sim_time=None,
             models=models,
             paused=paused,
         )
@@ -406,7 +410,7 @@ class SimInterfacesAdapter(GazeboInterface):
                 f"{resp.result.error_message}",
             )
         # REP-2018 StepSimulation carries no post-step clock; report steps done.
-        return {"steps": int(steps), "sim_time": 0.0, "paused": True}
+        return {"steps": int(steps), "sim_time": None, "paused": True}
 
     # -- extra (not in the ABC): capability discovery -----------------------
 

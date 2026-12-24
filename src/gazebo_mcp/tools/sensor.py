@@ -28,7 +28,7 @@ Resolution / payload caps (clean, testable contract):
 import base64
 
 from gazebo_mcp.tools._bridge_helper import get_bridge, resolve_world
-from gazebo_mcp.tools._errors import fail
+from gazebo_mcp.tools._errors import fail, too_many_steps
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboTimeoutError
 
@@ -110,6 +110,17 @@ async def sensor_snapshot(topic: str, world: str | None = None) -> OperationResu
         return fail(e, _SENSOR_OP_FAILED)
 
 
+def _advanced(steps_completed: int, iterations: int | None) -> dict:
+    return {"steps_completed": steps_completed, "observed_at_iterations": iterations}
+
+
+def _world_advanced(e: Exception) -> dict | None:
+    """What the bridge recorded about steps taken before ``e``, else ``None``."""
+    if not hasattr(e, "steps_completed"):
+        return None
+    return _advanced(e.steps_completed, e.observed_at_iterations)
+
+
 async def sensor_camera_image(
     topic: str,
     resolution: str = "640x480",
@@ -121,7 +132,9 @@ async def sensor_camera_image(
 
     ``step=0`` reads a running world (a paused one returns WORLD_PAUSED);
     ``step>0`` advances exactly that many steps, captures, and leaves the world
-    paused. No new frame within those steps is NO_FRAME_CAPTURED.
+    paused. No new frame within those steps (of which at most the last 10000 are
+    recorded) is NO_FRAME_CAPTURED. A failure after stepping reports
+    ``steps_completed`` and ``observed_at_iterations``.
 
     Validation (before the bridge is touched):
       - ``resolution`` not in "WxH" form    -> INVALID_RESOLUTION
@@ -185,6 +198,8 @@ async def sensor_camera_image(
                 error_code="INVALID_ARGUMENT",
                 suggestions=["Pass step=0 for a plain read, or a positive number of steps"],
             )
+        if refusal := too_many_steps(step):
+            return refusal
 
         b = get_bridge()
         backend = getattr(getattr(b, "adapter", None), "get_backend_name", lambda: None)()
@@ -200,7 +215,8 @@ async def sensor_camera_image(
                 success=False,
                 error=f"encoded image exceeds {MAX_IMAGE_B64_BYTES} byte cap",
                 error_code="IMAGE_TOO_LARGE",
-                suggestions=["Request a smaller resolution or lower quality"],
+                suggestions=["Request a smaller resolution"],
+                data=_advanced(step, img.get("observed_at_iterations")) if step else None,
             )
 
         data = {
@@ -236,12 +252,23 @@ async def sensor_camera_image(
     except GazeboTimeoutError as e:
         # Other timeouts (statistics, services) keep their own cause.
         if step > 0 and "capture a camera frame" in e.message:
+            recorded = getattr(e, "recorded_steps", step)
+            if recorded < step:
+                error = (
+                    f"no frame: of the {step} steps only the last {recorded} steps are "
+                    "recorded, so a camera with a longer period cannot be captured"
+                )
+                hint = "Use a larger step size (world_set_physics) or a faster camera"
+            else:
+                error = f"no frame within {step} steps; pass a larger step"
+                hint = "Pass at least sensor period / step size, e.g. step=100"
             return OperationResult(
                 success=False,
-                error=f"no frame within {step} steps; pass a larger step",
+                error=error,
                 error_code="NO_FRAME_CAPTURED",
-                suggestions=["Pass at least sensor period / step size, e.g. step=100"],
+                suggestions=[hint],
+                data=_world_advanced(e),
             )
-        return fail(e, _SENSOR_OP_FAILED)
+        return fail(e, _SENSOR_OP_FAILED, **(_world_advanced(e) or {}))
     except Exception as e:  # noqa: BLE001
-        return fail(e, _SENSOR_OP_FAILED)
+        return fail(e, _SENSOR_OP_FAILED, **(_world_advanced(e) or {}))

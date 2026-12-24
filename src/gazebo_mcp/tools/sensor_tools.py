@@ -290,12 +290,14 @@ def subscribe_sensor_stream(
     Deprecated:
         This is the fake streamer superseded by the one-shot ``sensor_snapshot``
         tool (and P3 resources). A deprecation warning is emitted at call time
-        REGARDLESS of the ``GAZEBO_LEGACY_TOOLS`` flag; with the flag set to
-        ``"0"`` the call hard-stops with ``error_code="DEPRECATED_TOOL"``,
-        otherwise (default) it runs its real body unchanged.
+        whatever ``GAZEBO_LEGACY_TOOLS`` is. The MCP server registers this tool
+        only with ``GAZEBO_LEGACY_TOOLS=1``. A direct Python call with the
+        variable set to ``"0"`` hard-stops with ``error_code="DEPRECATED_TOOL"``;
+        unset or any other value runs the real body.
     """
     # Visible deprecation (warning fires regardless of flag); hard-stop only
-    # when GAZEBO_LEGACY_TOOLS=0 so default behaviour stays unchanged for tests.
+    # on an explicit GAZEBO_LEGACY_TOOLS=0 (reachable only by direct Python calls:
+    # the server registers legacy tools with GAZEBO_LEGACY_TOOLS=1).
     _logger.warning("subscribe_sensor_stream is deprecated; use sensor_snapshot")
     if os.getenv("GAZEBO_LEGACY_TOOLS", "1") == "0":
         return OperationResult(

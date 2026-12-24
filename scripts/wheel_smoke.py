@@ -13,7 +13,9 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 TIMEOUT_S = 60.0
-MIN_TOOLS = 19
+EXTRA_TOOL_FLAGS = ("GAZEBO_LEGACY_TOOLS", "GAZEBO_SIM_TOOLS")
+# The default stdio surface. Written out, not imported from the package under test.
+EXPECTED_TOOLS = 30
 
 
 def check(condition: bool, message: str) -> None:
@@ -25,14 +27,20 @@ async def smoke() -> int:
     params = StdioServerParameters(
         command=sys.executable,
         args=["-m", "gazebo_mcp"],
-        env={**os.environ, "GAZEBO_BACKEND": "mock"},
+        env={
+            **{k: v for k, v in os.environ.items() if k not in EXTRA_TOOL_FLAGS},
+            "GAZEBO_BACKEND": "mock",
+        },
     )
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
             names = [tool.name for tool in (await session.list_tools()).tools]
             check("world_step" in names, f"world_step missing from {names}")
-            check(len(names) >= MIN_TOOLS, f"only {len(names)} tools")
+            check(
+                len(names) == EXPECTED_TOOLS,
+                f"{len(names)} tools, expected {EXPECTED_TOOLS}: {sorted(names)}",
+            )
             result = await session.call_tool("world_step", {"steps": 5})
             check(not result.isError, f"world_step errored: {result.content}")
             payload = result.structuredContent or json.loads(result.content[0].text)

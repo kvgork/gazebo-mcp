@@ -25,7 +25,10 @@ stdio vs HTTP bridge resolution
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
+
+import anyio
 
 from gazebo_mcp.utils.logger import get_logger
 
@@ -46,12 +49,16 @@ class GazeboSession:
             (e.g. ``gz://sensor/<name> -> SensorSub`` with a latest-sample cache
             and a handle). Populated by the P3 resource layer (Exec-C).
         real: ``True`` when backed by a real Gazebo, ``False`` for the mock.
+        owns_bridge: ``False`` when ``bridge`` is the process singleton, which
+            ``aclose()`` must leave alone.
     """
 
     bridge: object
     connection_manager: object | None = None
     subscriptions: dict[str, object] = field(default_factory=dict)
     real: bool = False
+    owns_bridge: bool = True
+    _bridge_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
 
     @classmethod
     async def create(
@@ -91,11 +98,7 @@ class GazeboSession:
         """
         # Lazy import: keep the bridge helper out of the import path until a
         # session is actually built (avoids import cost for pure tools/list).
-        from gazebo_mcp.tools._bridge_helper import (
-            backend_is_mock,
-            build_fresh_bridge,
-            get_bridge,
-        )
+        from gazebo_mcp.tools._bridge_helper import backend_is_mock
 
         is_mock = False
         try:
@@ -103,29 +106,41 @@ class GazeboSession:
         except Exception as e:  # noqa: BLE001 — env probe must not abort create
             _logger.warning("Backend probe failed; assuming non-mock", error=str(e))
 
-        bridge = None
-        try:
-            bridge = get_bridge() if use_singleton else build_fresh_bridge()
-        except Exception as e:  # noqa: BLE001 — a down backend must not kill create
-            _logger.warning(
-                "Bridge unavailable at session create; will retry lazily per call",
-                error=str(e),
-            )
-
-        # A fresh real bridge owns a ConnectionManager (stashed by the helper);
-        # the singleton/default session owns none (the helper owns the singleton).
-        connection_manager = None
-        if bridge is not None and not use_singleton:
-            connection_manager = getattr(bridge, "_owning_connection_manager", None)
-
         # ``real`` reflects the configured backend, not whether the bridge is
         # currently up: ``real=False`` iff the MOCK backend is selected.
-        return cls(
-            bridge=bridge,
-            connection_manager=connection_manager,
-            subscriptions={},
-            real=not is_mock,
-        )
+        session = cls(bridge=None, real=not is_mock, owns_bridge=not use_singleton)
+        await session.ensure_bridge()
+        return session
+
+    async def ensure_bridge(self) -> None:
+        """Bind a bridge if there is none yet; a failure is left for the next call.
+
+        Connecting to ROS2 blocks, so it runs off the event loop.
+        """
+        from gazebo_mcp.tools import _bridge_helper
+
+        async with self._bridge_lock:
+            if self.bridge is not None:
+                return
+            build = (
+                _bridge_helper.build_fresh_bridge
+                if self.owns_bridge
+                else _bridge_helper.get_bridge
+            )
+            try:
+                # Shielded: a bridge built for a cancelled request would be orphaned.
+                with anyio.CancelScope(shield=True):
+                    self.bridge = await asyncio.to_thread(build)
+            except Exception as e:  # noqa: BLE001 — a down backend must not kill the session
+                _logger.warning(
+                    "Bridge unavailable; will retry lazily per call", error=str(e)
+                )
+                return
+            if self.owns_bridge:
+                # A fresh real bridge owns a ConnectionManager (stashed by the helper).
+                self.connection_manager = getattr(
+                    self.bridge, "_owning_connection_manager", None
+                )
 
     async def aclose(self) -> None:
         """Tear down this session: drop subscriptions, close owned resources.
@@ -146,31 +161,19 @@ class GazeboSession:
                 _logger.warning("Failed to close subscription", uri=uri, error=str(e))
         self.subscriptions.clear()
 
-        # 2) Close the bridge if it exposes a close/shutdown hook (mock has none).
-        if self.bridge is not None:
-            try:
-                close = (
-                    getattr(self.bridge, "aclose", None)
-                    or getattr(self.bridge, "close", None)
-                    or getattr(self.bridge, "shutdown", None)
-                )
-                if close is not None:
-                    res = close()
-                    if hasattr(res, "__await__"):
-                        await res
-            except Exception as e:  # noqa: BLE001 — best-effort teardown
-                _logger.warning("Failed to close bridge", error=str(e))
+        # 2) Release a bridge of our own, with its event loop thread and its ROS2
+        #    connection. The process singleton is shared and stays.
+        if self.owns_bridge and self.bridge is not None:
+            from gazebo_mcp.tools._bridge_helper import dispose_bridge
 
-        # 3) Disconnect a connection manager this session owns (never the shared
-        #    singleton — that one is owned by ``_bridge_helper``).
+            bridge, self.bridge = self.bridge, None
+            self.connection_manager = None
+            await asyncio.to_thread(dispose_bridge, bridge)
+
+        # 3) A connection manager handed to us without a bridge of its own.
         if self.connection_manager is not None:
+            manager, self.connection_manager = self.connection_manager, None
             try:
-                disconnect = getattr(self.connection_manager, "disconnect", None)
-                if disconnect is not None:
-                    res = disconnect()
-                    if hasattr(res, "__await__"):
-                        await res
+                await asyncio.to_thread(manager.disconnect)
             except Exception as e:  # noqa: BLE001 — best-effort teardown
                 _logger.warning("Failed to disconnect connection manager", error=str(e))
-            finally:
-                self.connection_manager = None

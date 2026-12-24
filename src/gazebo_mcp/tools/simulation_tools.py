@@ -230,7 +230,7 @@ def reset_simulation(
                     data={
                         "reset": True,
                         "timestamp": datetime.utcnow().isoformat() + "Z",
-                        "simulation_time": 0.0,
+                        "simulation_time": _read_sim_time(bridge),
                     },
                 )
             else:
@@ -265,6 +265,15 @@ def reset_simulation(
             error=f"Failed to reset simulation: {e}",
             error_code="RESET_ERROR",
         )
+
+
+def _read_sim_time(bridge) -> float | None:
+    """Sim time as the backend reports it now; ``None`` if it cannot be read."""
+    try:
+        return bridge.get_simulation_stats()["simulation_time"]
+    except Exception as e:  # noqa: BLE001 — the reset itself succeeded
+        _logger.warning("No simulation time after reset", error=str(e))
+        return None
 
 
 @mock_only("use world_set_physics(rtf=...)")
@@ -474,6 +483,7 @@ def list_worlds() -> OperationResult:
 
     Returns:
         OperationResult with list of world names; empty when none is running.
+        A failure when the worlds could not be listed.
 
     Example:
         >>> result = list_worlds()
@@ -490,18 +500,30 @@ def list_worlds() -> OperationResult:
             return label_mock(OperationResult(success=True, data=data))
 
         worlds = _discover_worlds()
-        data = {"worlds": worlds, "count": len(worlds)}
-        if not worlds and gz_cli.gz_bin() is None:
-            data["note"] = "The 'gz' command was not found, so no world can be discovered"
-        return OperationResult(success=True, data=data)
+        if worlds is None:
+            reason = (
+                "the 'gz' command was not found"
+                if gz_cli.gz_bin() is None
+                else "'gz topic -l' failed or timed out"
+            )
+            return OperationResult(
+                success=False,
+                error=f"Worlds could not be listed: {reason}",
+                error_code="LIST_WORLDS_ERROR",
+                suggestions=["Check that 'gz topic -l' works in the server's environment"],
+            )
+        return OperationResult(success=True, data={"worlds": worlds, "count": len(worlds)})
 
     except Exception as e:
         _logger.exception("Unexpected error listing worlds", error=str(e))
         return fail(e, "LIST_WORLDS_ERROR")
 
 
-def _discover_worlds() -> list[str]:
-    """Running worlds according to ``gz``; the mock backend has its fixed one."""
+def _discover_worlds() -> list[str] | None:
+    """Running worlds according to ``gz``, ``None`` if it could not list them.
+
+    The mock backend has its fixed one.
+    """
     if backend_is_mock():
         return [_MOCK_WORLD]
     return gz_cli.list_worlds()

@@ -359,7 +359,7 @@ class MockGazeboAdapter(GazeboInterface):
     ) -> dict[str, Any]:
         w = self._world(world)
         if w.paused:
-            raise WorldPausedError()
+            raise WorldPausedError(suggestion="Use world_step_observe(include_contacts=true)")
         return {
             "contacts": self._contacts(world, model),
             "topics": [],
@@ -478,6 +478,10 @@ class MockGazeboAdapter(GazeboInterface):
             "paused": w.paused,
             "iterations": self._iterations(w),
         }
+
+    async def get_physics(self, world: str = "default") -> dict[str, Any]:
+        w = self._world(world)
+        return {"step_size": w.step_size, "rtf": w.rtf}
 
     async def set_physics(
         self,

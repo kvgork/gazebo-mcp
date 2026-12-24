@@ -34,8 +34,32 @@ __all__ = [
 
 _logger = get_logger("ros2_tools")
 
-# Cache for publisher instances to avoid recreating them
-_publisher_cache: dict[str, Any] = {}
+# (id(node), topic) -> (node, publisher). Each HTTP session has its own node, and
+# holding the node keeps its id from being reused while the entry exists.
+_publisher_cache: dict[tuple[int, str], tuple[Any, Any]] = {}
+
+
+def _is_alive(node: Any, publisher: Any) -> bool:
+    """False once the publisher was destroyed, e.g. together with its node."""
+    try:
+        return publisher in list(node.publishers)
+    except TypeError:  # a stand-in node that does not list its publishers
+        return True
+
+
+def _twist_publisher(node: Any, topic_name: str) -> Any:
+    """The cached Twist publisher of ``node`` for ``topic_name``."""
+    for key, (owner, publisher) in list(_publisher_cache.items()):
+        if not _is_alive(owner, publisher):
+            del _publisher_cache[key]
+
+    key = (id(node), topic_name)
+    if key not in _publisher_cache:
+        from geometry_msgs.msg import Twist
+
+        _publisher_cache[key] = (node, node.create_publisher(Twist, topic_name, 10))
+        _logger.info(f"Created Twist publisher for {topic_name}")
+    return _publisher_cache[key][1]
 
 
 @label_on_mock
@@ -343,14 +367,7 @@ def publish_twist(
             bridge = get_bridge()
             node = bridge.node
 
-            # Get or create publisher for this topic
-            if topic_name not in _publisher_cache:
-                from geometry_msgs.msg import Twist
-                publisher = node.create_publisher(Twist, topic_name, 10)
-                _publisher_cache[topic_name] = publisher
-                _logger.info(f"Created Twist publisher for {topic_name}")
-
-            publisher = _publisher_cache[topic_name]
+            publisher = _twist_publisher(node, topic_name)
 
             # Build and publish the message
             from geometry_msgs.msg import Twist
@@ -497,14 +514,12 @@ def get_transform(
             rot = transform_dict.get("rotation", {})
             try:
                 roll, pitch, yaw = quaternion_to_euler(
-                    rot.get("x", 0.0),
-                    rot.get("y", 0.0),
-                    rot.get("z", 0.0),
-                    rot.get("w", 1.0),
+                    rot["x"], rot["y"], rot["z"], rot["w"]
                 )
                 euler = {"roll": roll, "pitch": pitch, "yaw": yaw}
-            except Exception:
-                euler = {"roll": 0.0, "pitch": 0.0, "yaw": 0.0}
+            except Exception as e:  # noqa: BLE001 — incomplete or bad quaternion
+                _logger.warning("No Euler angles for transform", error=str(e))
+                euler = None
 
             return OperationResult(
                 success=True,

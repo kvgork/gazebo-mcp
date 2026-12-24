@@ -21,6 +21,7 @@ from gazebo_mcp.tools import (
     world,
 )
 from gazebo_mcp.utils.exceptions import (
+    GazeboMCPError,
     GazeboNotRunningError,
     GazeboTimeoutError,
     ROS2NotConnectedError,
@@ -168,7 +169,7 @@ def test_false_from_an_async_bridge_call_fails(monkeypatch, method, call):
         ("spawn_entity", lambda: scene.scene_spawn(name="box", sdf=SDF)),
         ("set_entity_state", lambda: scene.scene_set_state(name="box", x=0, y=0, z=0)),
         ("delete_entity", lambda: scene.scene_remove(name="box")),
-        ("reset_world", lambda: sim.sim_reset()),
+        ("reset_simulation", lambda: sim.sim_reset()),
     ],
 )
 def test_false_from_a_sync_bridge_call_fails(monkeypatch, method, call):
@@ -499,6 +500,8 @@ _SPIED = (
     "param_get",
     "param_set",
     "reset_world",
+    "reset_simulation",
+    "get_physics",
 )
 
 _LEAN_CALLS = {
@@ -644,3 +647,197 @@ def test_stopped_gazebo_is_reported_as_such(modern, tool):
         _bridge_helper.reset_current_bridge(token)
     assert result.success is False
     assert result.error_code == "GAZEBO_NOT_RUNNING", result.error
+
+
+# ---------------------------------------------------------------------------
+# Review findings (v0.4.0).
+
+
+def test_sim_reset_is_a_full_reset():
+    load({"box": (0, 0, 1)})
+    ok(world.world_step(50))
+    ok(sim.sim_reset())
+    assert ok(world.world_get_stats())["sim_time"] == 0
+
+
+def test_models_only_reset_refusal_is_passed_through(monkeypatch):
+    async def refuse(world="default"):
+        raise GazeboMCPError("cannot", "NOT_IMPLEMENTED", ["use the full reset"])
+
+    monkeypatch.setattr(bridge().adapter, "reset_world", refuse)
+    result = run(world.world_reset(models_only=True))
+    assert (result.success, result.error_code) == (False, "NOT_IMPLEMENTED")
+    assert result.suggestions == ["use the full reset"]
+
+
+def test_wrench_reports_what_was_sent():
+    data = ok(actuate.actuate_wrench("box", fx=5000.0, duration=2.0))
+    assert data["force"] == [1000.0, 0.0, 0.0]
+    assert data["requested_force"] == [5000.0, 0.0, 0.0]
+    assert data["clamped"] is True
+    assert (data["duration"], data["duration_requested"]) == (None, 2.0)
+    assert data["duration_honoured"] is False
+    assert ok(actuate.actuate_wrench("other", fx=1.0))["clamped"] is False
+
+
+def test_joint_reports_what_was_sent():
+    data = ok(actuate.actuate_joint(*JOINT, mode="vel", value=100.0))
+    assert (data["value"], data["requested_value"], data["clamped"]) == (10.0, 100.0, True)
+
+
+def test_trajectory_reports_what_was_sent():
+    points = [{"positions": [0.5], "time_from_start": 1.0}]
+    data = ok(actuate.actuate_joint_trajectory("jetank", points, joint_names=[JOINT[1]]))
+    assert (data["points_sent"], data["clamped"]) == (points, False)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: world.world_step(1_000_001),
+        lambda: sim.sim_step(1_000_001),
+        lambda: observe.world_step_observe(1_000_001),
+        lambda: sensor.sensor_camera_image(CAMERA, step=1_000_001),
+    ],
+)
+def test_too_many_steps(call):
+    result = run(call())
+    assert result.error_code == "INVALID_ARGUMENT"
+    assert ok(world.world_get_stats())["sim_time"] == 0
+
+
+def test_too_many_steps_in_a_batch():
+    result = run(batch.world_run_batch([{"name": "a", "steps": 1_000_001}]))
+    assert result.error_code == "INVALID_RUNS"
+
+
+@pytest.mark.parametrize("given, sent", [({"rtf": 0.5}, (0.001, 0.5)),
+                                         ({"step_size": 0.002}, (0.002, 1.0))])
+def test_set_physics_always_sends_both(monkeypatch, given, sent):
+    seen = []
+    real = bridge().set_physics
+
+    async def record(step_size=None, rtf=None, world=None):
+        seen.append((step_size, rtf))
+        return await real(step_size=step_size, rtf=rtf, world=world)
+
+    monkeypatch.setattr(bridge(), "set_physics", record)
+    data = ok(world.world_set_physics(**given))
+    assert seen == [sent]
+    assert (data["step_size"], data["rtf"]) == sent
+    assert data["step_size_verified"] is True and data["rtf_verified"] is False
+
+
+def test_set_physics_with_an_unknown_current_value(monkeypatch):
+    async def nothing(world="default"):
+        return {}
+
+    monkeypatch.setattr(bridge().adapter, "get_physics", nothing)
+    result = run(world.world_set_physics(rtf=0.5))
+    assert (result.success, result.error_code) == (False, "INVALID_ARGUMENT")
+
+
+@pytest.mark.parametrize(
+    "call", [lambda: world.world_set_physics(rtf=1.0), lambda: world.world_seed(1)]
+)
+def test_physics_and_seed_name_a_stopped_gazebo(monkeypatch, call):
+    async def stopped(world="default"):
+        raise GazeboNotRunningError()
+
+    monkeypatch.setattr(bridge().adapter, "get_world_stats", stopped)
+    assert run(call()).error_code == "GAZEBO_NOT_RUNNING"
+
+
+def test_set_state_is_read_back_on_a_paused_world():
+    load({"box": (0, 0, 1)})
+    ok(world.world_pause())
+    assert ok(scene.scene_set_state("box", 1, 2, 3))["verified"] is True
+
+
+def test_set_state_that_did_nothing_fails(monkeypatch):
+    async def ignored(name, pose, twist=None, world="default"):
+        return True
+
+    load({"box": (0, 0, 1)})
+    ok(world.world_pause())
+    monkeypatch.setattr(bridge().adapter, "set_entity_state", ignored)
+    monkeypatch.setattr(scene, "_READBACK_DELAY_S", 0)
+    result = run(scene.scene_set_state("box", 1, 2, 3))
+    assert (result.success, result.error_code) == (False, "POSE_NOT_APPLIED")
+
+
+def test_set_state_on_a_running_world_is_unverified():
+    load({"box": (0, 0, 1)})
+    assert ok(scene.scene_set_state("box", 1, 2, 3))["verified"] is False
+
+
+@pytest.mark.parametrize(
+    "sdf, verified",
+    [
+        ("<sdf version='1.9'><model name='m'/></sdf>", True),
+        ("<sdf version='1.9'><light name='m' type='point'/></sdf>", False),
+        ("<sdf version='1.9'><actor name='m'/></sdf>", False),
+    ],
+)
+def test_spawn_says_whether_it_was_checked(sdf, verified):
+    assert ok(scene.scene_spawn("m", sdf))["verified"] is verified
+
+
+def test_step_and_batch_report_the_pause_state_read(monkeypatch):
+    real = bridge().adapter.step
+
+    async def resumed(steps=1, world="default", progress_cb=None):
+        result = await real(steps, world=world)
+        bridge().adapter._world(world).paused = False
+        return {**result, "paused": False, "overshoot": 3}
+
+    monkeypatch.setattr(bridge().adapter, "step", resumed)
+    data = ok(observe.world_step_observe(2))
+    assert (data["paused"], data["overshoot"]) == (False, 3)
+    assert ok(batch.world_run_batch([{"name": "a", "steps": 1}]))["paused"] is False
+
+
+def test_batch_model_named_only_in_expect_must_exist():
+    load({"box": (0, 0, 1)})
+    run_item = {"name": "a", "steps": 1, "expect": [near("ghost", 1.0)]}
+    report = ok(batch.world_run_batch([run_item]))["runs"][0]
+    assert report["passed"] is False
+    assert report["error"].startswith("MODEL_NOT_FOUND") and "ghost" in report["error"]
+
+    absent = {"model": "ghost", "field": "exists", "op": "eq", "value": False}
+    report = ok(batch.world_run_batch([{**run_item, "expect": [absent]}]))["runs"][0]
+    assert (report["passed"], report["error"]) == (True, None)
+
+
+def test_camera_too_large_after_a_step_says_the_world_advanced(monkeypatch):
+    monkeypatch.setattr(sensor, "MAX_IMAGE_B64_BYTES", 10)
+    result = run(sensor.sensor_camera_image(CAMERA, step=4))
+    assert result.error_code == "IMAGE_TOO_LARGE"
+    assert result.data == {"steps_completed": 4, "observed_at_iterations": 4}
+    assert not any("quality" in s for s in result.suggestions)
+
+
+@pytest.mark.parametrize("step, hint", [(100, "larger step"), (20_000, "last 10000 steps")])
+def test_no_frame_says_the_world_advanced(monkeypatch, step, hint):
+    async def silent(*args, **kwargs):
+        error = GazeboTimeoutError("capture a camera frame from '/c'", 5.0)
+        error.steps_completed, error.observed_at_iterations = step, step
+        error.recorded_steps = min(step, 10_000)
+        raise error
+
+    monkeypatch.setattr(bridge(), "sensor_camera_image", silent)
+    result = run(sensor.sensor_camera_image("/c", step=step))
+    assert result.error_code == "NO_FRAME_CAPTURED"
+    assert result.data == {"steps_completed": step, "observed_at_iterations": step}
+    assert hint in result.error
+
+
+def test_ground_plane_is_listed():
+    load({"ground_plane": (0, 0, 0), "box": (0, 0, 1)})
+    assert set(ok(scene.scene_list_models())["models"]) == {"ground_plane", "box"}
+
+
+def test_mock_paused_contacts_name_the_way_out():
+    ok(world.world_pause())
+    result = run(scene.scene_get_contacts())
+    assert "world_step_observe(include_contacts=true)" in result.suggestions[0]

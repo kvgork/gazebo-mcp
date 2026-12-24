@@ -10,11 +10,13 @@ import base64
 import copy
 import importlib.util
 import struct
+import subprocess
 import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import anyio
 import pytest
 
 pytest.importorskip("geometry_msgs")
@@ -45,6 +47,11 @@ from gazebo_mcp.utils.exceptions import (  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "gz"
 CAMERA = "/camera"
+# Taken before any test fakes them.
+REAL_SUBSCRIPTIONS = {
+    name: getattr(gz_cli, name)
+    for name in ("open_subscription", "collect_subscription", "close_subscription")
+}
 W = "probe"
 
 
@@ -167,6 +174,7 @@ class FakeGz:
 
 @pytest.fixture
 def gz(monkeypatch):
+    monkeypatch.setattr(modern_adapter, "_PHYSICS_SET", {}, raising=False)
     fake = FakeGz()
     fake.install(monkeypatch)
     return fake
@@ -276,8 +284,16 @@ def test_world_properties_report_real_time_and_pause_state(gz, adapter):
 def test_reset_preserves_the_pause_state(gz, adapter, paused):
     gz.paused = paused
     assert run(adapter.reset_simulation(W))
-    assert run(adapter.reset_world(W))
-    assert gz.controls() == [(paused, 0, "all"), (paused, 0, "model_only")]
+    assert gz.controls() == [(paused, 0, "all")]
+
+
+def test_models_only_reset_is_not_implemented(gz, adapter):
+    """gz Harmonic answers success to a model_only reset and does nothing."""
+    with pytest.raises(GazeboMCPError) as caught:
+        run(adapter.reset_world(W))
+    assert caught.value.error_code == "NOT_IMPLEMENTED"
+    assert "full reset" in caught.value.suggestions[0]
+    assert gz.events == []
 
 
 def test_pause_resume_and_refusal(gz, adapter, monkeypatch):
@@ -570,12 +586,24 @@ def test_camera_errors(gz, clock, adapter):
 # Other reads.
 
 
-def test_silent_sensor_on_a_paused_world(gz, adapter, monkeypatch):
-    monkeypatch.setattr(adapter, "_gz_snapshot", lambda topic: None)
+def test_snapshot_of_a_paused_world_is_not_a_stale_sample(gz, adapter, monkeypatch):
+    gz.topics = ["/imu"]
+    monkeypatch.setattr(adapter, "_gz_snapshot", lambda topic: {"stale": True})
     with pytest.raises(WorldPausedError):
         run(adapter.sensor_snapshot("/imu", W))
-    gz.paused = False
+
+
+@pytest.mark.parametrize("paused", [True, False])
+def test_snapshot_of_an_unknown_topic(gz, adapter, paused):
+    gz.paused = paused
     with pytest.raises(KeyError):
+        run(adapter.sensor_snapshot("/nope", W))
+
+
+def test_silent_topic_on_a_running_world_is_not_unknown(gz, adapter, monkeypatch):
+    gz.paused, gz.topics = False, ["/imu"]
+    monkeypatch.setattr(adapter, "_gz_snapshot", lambda topic: None)
+    with pytest.raises(GazeboTimeoutError, match="/imu"):
         run(adapter.sensor_snapshot("/imu", W))
 
 
@@ -885,3 +913,325 @@ def test_param_set_of_an_undeclared_parameter_fails(gz, adapter, monkeypatch):
         lambda *a, **k: SimpleNamespace(returncode=0, stdout=output, stderr=""),
     )
     assert run(adapter.param_set("nope", 1.0, W)) is False
+
+
+# ---------------------------------------------------------------------------
+# Review findings (v0.4.0).
+
+
+@pytest.mark.parametrize("call", [
+    lambda a: a.sensor_snapshot("/imu", W),
+    lambda a: a.sensor_camera_image(CAMERA, world=W),
+    lambda a: a.list_sensors(W),
+])
+def test_failed_topic_listing_is_a_timeout(gz, adapter, monkeypatch, call):
+    monkeypatch.setattr(gz_cli, "topic_list", lambda timeout=8.0: None)
+    with pytest.raises(GazeboTimeoutError, match="list topics"):
+        run(call(adapter))
+
+
+@pytest.mark.parametrize("call", [
+    lambda a: a.step_with_contacts(10, W),
+    lambda a: a.get_contacts(world=W),
+])
+def test_failed_contact_listing_is_not_no_sensors(gz, adapter, monkeypatch, call):
+    gz.paused = False
+    monkeypatch.setattr(gz_cli, "contact_topics", lambda world, model=None, timeout=8.0: None)
+    with pytest.raises(GazeboTimeoutError, match="list topics"):
+        run(call(adapter))
+    assert gz.events == []
+
+
+def test_failed_world_listing_is_a_timeout(gz, adapter, monkeypatch):
+    monkeypatch.setattr(gz_cli, "world_stats", lambda world, timeout=3.0: None)
+    monkeypatch.setattr(gz_cli, "list_worlds", lambda timeout=8.0: None)
+    with pytest.raises(GazeboTimeoutError):
+        run(adapter.get_world_stats(W))
+
+
+def test_missing_contact_sensors_names_the_limit_of_the_search(gz, adapter):
+    gz.paused = False
+    with pytest.raises(NoContactSensorsError, match="default topic names"):
+        run(adapter.get_contacts(world=W))
+
+
+def test_sensor_list_is_limited_to_the_world_and_claims_no_activity(gz, adapter):
+    mine = contact_topic(0)
+    gz.topics = [CAMERA, mine, mine.replace(f"/world/{W}/", "/world/other/"),
+                 f"/world/{W}/model/m/link/l/sensor/imu/imu", "/clock"]
+    sensors = run(adapter.list_sensors(W))
+    assert {s["topic"]: s["type"] for s in sensors} == {
+        CAMERA: "camera", mine: "contact", gz.topics[3]: "imu"
+    }
+    assert [s["active"] for s in sensors] == [None] * 3
+
+
+# Cancellation as the MCP SDK does it: an anyio cancel scope cancels every await again.
+
+
+@pytest.mark.parametrize("opened, settle", [(3, 30.0), (3, 0.0)])
+def test_anyio_cancellation_kills_the_listeners(gz, adapter, monkeypatch, tmp_path, opened, settle):
+    script = tmp_path / "gz"
+    script.write_text("#!/bin/sh\nexec sleep 30\n")
+    script.chmod(0o755)
+    for name, real in REAL_SUBSCRIPTIONS.items():
+        monkeypatch.setattr(gz_cli, name, real)
+    handles = []
+
+    def opening(topic):
+        handles.append(REAL_SUBSCRIPTIONS["open_subscription"](topic))
+        return handles[-1]
+
+    monkeypatch.setattr(gz_cli, "gz_bin", lambda: str(script))
+    monkeypatch.setattr(gz_cli, "open_subscription", opening)
+    monkeypatch.setattr(modern_adapter, "SUBSCRIBE_SETTLE_S", settle)
+    gz.contact = [contact_topic(i) for i in range(opened)]
+    if settle == 0.0:  # cancel while the world steps
+        gz.chunk = 0
+
+    async def cancel():
+        with anyio.CancelScope() as scope:
+            async with anyio.create_task_group() as group:
+                group.start_soon(adapter.step_with_contacts, 10, W)
+                while len(handles) < opened:
+                    await asyncio.sleep(0.01)
+                await asyncio.sleep(0.1)
+                scope.cancel()
+
+    try:
+        run(cancel())
+        assert [h.proc.returncode is not None for h in handles] == [True] * opened
+    finally:
+        for handle in handles:
+            handle.proc.kill()
+            handle.proc.wait()
+
+
+def test_long_camera_step_records_every_step(gz, clock, adapter):
+    """A camera with a period beyond 500 steps must be reachable with a larger step."""
+    gz.message = lambda topic: stamped("camera.json", gz.sim_time)
+    run(adapter.sensor_camera_image(CAMERA, world=W, step=3000))
+    assert gz.order() == ["subscribe", "multi_step 3000"]
+
+
+@pytest.mark.parametrize("message, error", [
+    (None, GazeboTimeoutError),
+    ({"header": {"stamp": {"sec": "9"}}, "pixelFormatType": "NOPE"}, ValueError),
+])
+def test_failed_stepped_capture_says_the_world_advanced(gz, clock, adapter, message, error):
+    gz.message = lambda topic: message
+    with pytest.raises(error) as caught:
+        run(adapter.sensor_camera_image(CAMERA, world=W, step=100))
+    assert caught.value.steps_completed == 100
+    assert caught.value.observed_at_iterations == 1100
+
+
+def test_step_reports_the_pause_state_and_overshoot_it_read(gz, clock, adapter, monkeypatch):
+    def resumed_by_someone(world, timeout=3.0):
+        stats = FakeGz.world_stats(gz, world)
+        if any(c[1] for c in gz.controls()):  # after the step was requested
+            stats.update(paused=False, iterations=stats["iterations"] + 7)
+        return stats
+
+    monkeypatch.setattr(gz_cli, "world_stats", resumed_by_someone)
+    result = run(adapter.step(10, W))
+    assert (result["paused"], result["overshoot"]) == (False, 7)
+
+
+def test_two_sessions_do_not_step_inside_each_other(gz):
+    """Each HTTP session has its own adapter and event loop."""
+    gz.chunk = 2
+    real = gz.world_stats
+
+    def slow(world, timeout=3.0):
+        time.sleep(0.005)
+        return real(world)
+
+    gz_cli.world_stats = slow  # restored by the gz fixture's monkeypatch
+    results = []
+    threads = [
+        threading.Thread(
+            target=lambda: results.append(run(ModernGazeboAdapter(None, W).step(50, W)))
+        )
+        for _ in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(r["iterations"] for r in results) == [1050, 1100]
+
+
+@pytest.mark.parametrize("call", ["step", "step_with_contacts"])
+def test_step_count_is_limited(gz, adapter, call):
+    with pytest.raises(GazeboMCPError) as caught:
+        run(getattr(adapter, call)(1_000_001, W))
+    assert caught.value.error_code == "INVALID_ARGUMENT"
+    assert gz.events == []
+
+
+def test_one_deadline_covers_the_whole_capture(gz, clock, adapter):
+    gz.contact = [contact_topic(0)]
+    gz.chunk = 1  # too slow for either half alone to hit its own cap
+    with pytest.raises(StepIncompleteError):
+        run(adapter.step_with_contacts(1400, W))
+    assert clock[0] <= 1400 * modern_adapter.STEP_CAP_PER_STEP_S + 5
+
+
+def test_waiting_for_a_service_leaves_the_loop_free(adapter):
+    def wait(timeout_sec):
+        time.sleep(0.4)
+        return False
+
+    client = SimpleNamespace(srv_name="/s", wait_for_service=wait)
+
+    async def heartbeat():
+        ticks = 0
+
+        async def beat():
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.05)
+                ticks += 1
+
+        task = asyncio.ensure_future(beat())
+        with pytest.raises(RosBridgeUnavailableError):
+            await adapter._call_service_async(client, None, "x")
+        task.cancel()
+        return ticks
+
+    assert run(heartbeat()) >= 4
+
+
+def test_service_calls_do_not_spin_the_global_executor_at_once(monkeypatch):
+    rclpy = pytest.importorskip("rclpy")
+    active, overlaps = [], []
+
+    def spin(node, future, timeout_sec=None):
+        active.append(1)
+        overlaps.append(len(active))
+        time.sleep(0.05)
+        active.pop()
+        future.set_result("done")
+
+    class Future:
+        value = None
+
+        def set_result(self, value):
+            self.value = value
+
+        def done(self):
+            return self.value is not None
+
+        def exception(self):
+            return None
+
+        def result(self):
+            return self.value
+
+    client = SimpleNamespace(wait_for_service=lambda timeout_sec: True,
+                             call_async=lambda request: Future())
+    monkeypatch.setattr(rclpy, "spin_until_future_complete", spin)
+
+    async def both():
+        a, b = ModernGazeboAdapter(None, W), ModernGazeboAdapter(None, W)
+        return await asyncio.gather(
+            a._call_service_async(client, None, "x"), b._call_service_async(client, None, "y")
+        )
+
+    assert run(both()) == ["done", "done"]
+    assert max(overlaps) == 1
+
+
+# gz calls go through gz_cli, and their failures are not absences.
+
+
+GZ_CALLS = {
+    "param_list": lambda a: a.param_list(W),
+    "param_get": lambda a: a.param_get("p", W),
+    "param_set": lambda a: a.param_set("p", 1.0, W),
+    "set_physics": lambda a: a.set_physics(0.001, 1.0, W),
+}
+
+
+@pytest.mark.parametrize("name", GZ_CALLS)
+def test_gz_command_that_times_out(gz, adapter, monkeypatch, name):
+    monkeypatch.setattr(gz_cli, "run_gz", lambda args, timeout: None)
+    with pytest.raises(GazeboTimeoutError):
+        run(GZ_CALLS[name](adapter))
+
+
+def answering(monkeypatch, stdout="", stderr=""):
+    calls = []
+
+    def run_gz(args, timeout):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout, stderr)
+
+    monkeypatch.setattr(gz_cli, "run_gz", run_gz)
+    return calls
+
+
+_HEADER = "\nListing parameters, registry namespace [/world/probe]...\n\n"
+
+
+def test_param_list(gz, adapter, monkeypatch):
+    calls = answering(monkeypatch, _HEADER + "No parameters available\n")
+    assert run(adapter.param_list(W)) == []
+    assert calls == [["param", "-r", f"/world/{W}", "-l"]]
+
+
+@pytest.mark.parametrize("output", [
+    {"stdout": _HEADER, "stderr": "Error listing parameters: request timed out\n"},
+    {"stdout": ""},
+])
+def test_failed_param_list_is_not_empty(gz, adapter, monkeypatch, output):
+    answering(monkeypatch, **output)
+    with pytest.raises(GazeboMCPError):
+        run(adapter.param_list(W))
+
+
+@pytest.mark.parametrize("stderr, error", [
+    ("Failed to get parameter: parameter not declared\n", KeyError),
+    ("Failed to get parameter: parameter client timed out\n", GazeboTimeoutError),
+    ("Failed to get parameter: parameter operation unexpected error\n", GazeboServiceError),
+])
+def test_param_get_failures(gz, adapter, monkeypatch, stderr, error):
+    answering(monkeypatch, "Getting parameter [p]\n", stderr)
+    with pytest.raises(error):
+        run(adapter.param_get("p", W))
+
+
+# Physics: a setting that is not given must not change.
+
+
+def test_get_physics_of_a_running_world(gz, adapter, monkeypatch):
+    real = gz.world_stats
+    monkeypatch.setattr(
+        gz_cli, "world_stats", lambda world, timeout=3.0: {**real(world), "step_size": 0.002}
+    )
+    current = run(adapter.get_physics(W))
+    assert (current["step_size"], current["rtf"]) == (0.002, 1.0)
+    assert current["rtf_source"] == "world SDF"
+
+
+def test_get_physics_remembers_what_was_set(gz, adapter, monkeypatch):
+    answering(monkeypatch, "data: true\n")
+    assert run(adapter.set_physics(0.004, 0.5, W)) is True
+    current = run(ModernGazeboAdapter(None, W).get_physics(W))
+    assert (current["step_size"], current["rtf"]) == (0.004, 0.5)
+    assert current["rtf_source"] == "last set by this server"
+
+
+def test_param_get_of_an_undeclared_parameter_on_gz_8(gz, adapter, monkeypatch):
+    """gz 8.10 answers "unexpected error"; captured from a live world."""
+
+    async def gz_param(world, operation, *args):
+        if operation == "param_list":
+            return SimpleNamespace(returncode=0, stderr="", stdout=_HEADER + "No parameters available\n")
+        text = "Failed to get parameter: parameter operation unexpected error, parameter name [p]\n"
+        return SimpleNamespace(returncode=0, stderr="", stdout=text)
+
+    monkeypatch.setattr(adapter, "_gz_param", gz_param)
+    with pytest.raises(KeyError):
+        run(adapter.param_get("p", W))

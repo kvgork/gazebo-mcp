@@ -7,6 +7,8 @@ Mock backend unless a test says otherwise; no ROS2 and no Gazebo are used.
 """
 
 import json
+import threading
+import time
 
 import anyio
 import pytest
@@ -18,7 +20,9 @@ from test_p3_http import _UvicornServer
 from gazebo_mcp import __version__
 from gazebo_mcp.bridge import gz_process
 from gazebo_mcp.bridge.detection import GazeboDetector
+from gazebo_mcp.server import app as app_module
 from gazebo_mcp.server.app import LEAN_TOOL_NAMES, LIFECYCLE_TOOL_NAMES, build_app
+from gazebo_mcp.server.session import GazeboSession
 from gazebo_mcp.tools import _bridge_helper
 from gazebo_mcp.utils.exceptions import GazeboNotRunningError
 
@@ -321,7 +325,7 @@ def test_http_sessions_do_not_share_the_active_world(monkeypatch, world_file):
                     stats_b = await _call(b, "world_get_stats")
                     assert stats_a["data"]["world"] == "wa"
                     assert stats_b["data"]["world"] == "configured_world"
-                    assert (await _call(a, "scene_list_models"))["data"]["models"] == ["box"]
+                    assert (await _call(a, "scene_list_models"))["data"]["models"] == ["ground_plane", "box"]
                     assert (await _call(b, "scene_list_models"))["data"]["models"] == []
 
                     stopped = await _call(a, "world_stop")
@@ -376,3 +380,98 @@ def test_server_announces_its_own_version():
 
 def test_not_running_error_points_to_world_start():
     assert "world_start" in GazeboNotRunningError().suggestions[0]
+
+
+# -- review findings ----------------------------------------------------------
+
+
+def _bridge_threads():
+    return sum(t.name == "gazebo-bridge-async" and t.is_alive() for t in threading.enumerate())
+
+
+def _wait_for(predicate, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and not predicate():
+        time.sleep(0.02)
+    return predicate()
+
+
+def test_closing_an_http_session_stops_its_bridge():
+    mcp = build_app("http")
+
+    async def _one_session(url):
+        async with streamablehttp_client(url) as (read, write, _):
+            async with ClientSession(read, write) as client:
+                await client.initialize()
+                assert (await _call(client, "scene_list_models"))["success"]
+
+    before = _bridge_threads()  # other tests may have left theirs
+    with _UvicornServer(mcp.streamable_http_app()) as srv:
+        anyio.run(_one_session, srv.url)
+        # What stays is the process singleton, which the sessions share.
+        assert _wait_for(lambda: _bridge_threads() <= before + 1), _bridge_threads()
+        settled = _bridge_threads()
+        for _ in range(3):
+            anyio.run(_one_session, srv.url)
+        assert _wait_for(lambda: _bridge_threads() == settled), _bridge_threads()
+
+
+def test_session_cap_applies_across_sessions(monkeypatch):
+    monkeypatch.setattr(app_module, "MAX_HTTP_SESSIONS", 2)
+    mcp = build_app("http")
+
+    async def _run(url):
+        async with (
+            streamablehttp_client(url) as (ra, wa, _),
+            streamablehttp_client(url) as (rb, wb, _),
+            streamablehttp_client(url) as (rc, wc, _),
+        ):
+            async with (
+                ClientSession(ra, wa) as a,
+                ClientSession(rb, wb) as b,
+                ClientSession(rc, wc) as c,
+            ):
+                before = _bridge_threads()
+                for client in (a, b, c):
+                    await client.initialize()
+                    assert (await _call(client, "scene_list_models"))["success"]
+                # At most the singleton and two sessions; the first was evicted.
+                assert _wait_for(lambda: _bridge_threads() - before <= 3), _bridge_threads()
+
+    with _UvicornServer(mcp.streamable_http_app()) as srv:
+        anyio.run(_run, srv.url)
+
+
+def test_creating_a_session_does_not_block_the_event_loop(monkeypatch):
+    release = threading.Event()
+    loop_kept_running = []
+    real_build = _bridge_helper.build_fresh_bridge
+
+    def slow_build():
+        loop_kept_running.append(release.wait(timeout=5.0))
+        return real_build()
+
+    monkeypatch.setattr(_bridge_helper, "build_fresh_bridge", slow_build)
+
+    async def _run():
+        async def unblock():
+            release.set()
+
+        async with anyio.create_task_group() as group:
+            group.start_soon(GazeboSession.create)
+            group.start_soon(unblock)
+
+    anyio.run(_run)
+    assert loop_kept_running == [True]
+
+
+def test_descriptions_say_what_the_results_mean():
+    tools = {n: " ".join(t.description.split()) for n, t in _by_name().items()}
+    assert "null" in tools["world_validate"] and "unresolved" in tools["world_validate"]
+    assert "NOT_IMPLEMENTED" in tools["world_reset"] and "models_only" in tools["world_reset"]
+    assert "active" in tools["sensor_list"] and "null" in tools["sensor_list"]
+    for name in ("scene_spawn", "scene_set_state"):
+        assert "verified" in tools[name], name
+    for name in ("actuate_wrench", "actuate_joint", "actuate_joint_trajectory"):
+        assert "after limits" in tools[name], name
+    assert "plugins" in tools["scene_spawn"]

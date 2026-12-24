@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,9 @@ from dataclasses import dataclass, field
 READY_POLL_S = 0.25
 BRIDGE_SETTLE_S = 1.0
 _LOG_TAIL_LINES = 20
+_LOG_ERROR_LINES = 10
+_LOG_ERROR = re.compile(r"\[Err\]|\[error\]|Error Code \d|Unable to (find|download)", re.IGNORECASE)
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 # Run by path: ``-m`` would import the whole bridge package first.
 _SUPERVISOR_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gz_supervisor.py")
@@ -228,12 +232,53 @@ def _spawn(command: list[str], env: dict[str, str]) -> _Supervised:
     return _Supervised(process, log_path)
 
 
-def _kill_group(pgid: int) -> bool:
-    """SIGKILL what is left of a supervisor's group. True if anything was there."""
+def _exited(process: subprocess.Popen) -> bool:
+    """Whether ``process`` has ended, without reaping it.
+
+    Until it is reaped its pid, which is also its group id, cannot be given to
+    another process.
+    """
+    if process.returncode is not None:
+        return True
     try:
-        os.killpg(pgid, 0)
-        os.killpg(pgid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
+        return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+    except ChildProcessError:
+        return True
+
+
+def _group_alive(pgid: int) -> bool:
+    """Whether a process that is not a zombie is left in the group."""
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return True
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/stat", "rb") as stat:
+                # "pid (comm) state ppid pgrp ..."; comm may contain spaces.
+                fields = stat.read().rsplit(b")", 1)[1].split()
+        except (OSError, IndexError):
+            continue
+        if int(fields[2]) == pgid and fields[0] not in (b"Z", b"X"):
+            return True
+    return False
+
+
+def _kill_group(process: subprocess.Popen) -> bool:
+    """SIGKILL what is left of a supervisor's group. True if anything was there.
+
+    Only while the supervisor is unreaped: afterwards the group id may be someone else's.
+    """
+    if process.returncode is not None:
+        return False
+    try:
+        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        if not _group_alive(process.pid):
+            return False
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ChildProcessError, ProcessLookupError, PermissionError):
         return False
     return True
 
@@ -248,11 +293,9 @@ def _shutdown(children: list[_Supervised], timeout: float) -> bool:
     deadline = time.monotonic() + timeout
     forced = False
     for child in children:
-        try:
-            child.process.wait(max(0.0, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            pass
-        forced |= _kill_group(child.process.pid)
+        while not _exited(child.process) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        forced |= _kill_group(child.process)  # before the wait below reaps it
         # -SIGKILL: the supervisor itself had to escalate to the last resort.
         forced |= child.process.wait(timeout=5) == -signal.SIGKILL
     return forced
@@ -261,9 +304,33 @@ def _shutdown(children: list[_Supervised], timeout: float) -> bool:
 def _log_tail(path: str) -> str:
     try:
         with open(path, encoding="utf-8", errors="replace") as log:
-            return "".join(log.readlines()[-_LOG_TAIL_LINES:]).strip()
+            return _ANSI.sub("", "".join(log.readlines()[-_LOG_TAIL_LINES:])).strip()
     except OSError:
         return ""
+
+
+def _log_errors(path: str) -> list[str]:
+    """The first distinct error lines Gazebo wrote."""
+    found: dict[str, None] = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as log:
+            for line in log:
+                if _LOG_ERROR.search(line):
+                    found[_ANSI.sub("", line).strip()[:300]] = None
+                    if len(found) == _LOG_ERROR_LINES:
+                        break
+    except OSError:
+        pass
+    return list(found)
+
+
+def _tlog_bytes(record_path: str | None) -> int | None:
+    if record_path is None:
+        return None
+    try:
+        return os.path.getsize(os.path.join(record_path, "state.tlog"))
+    except OSError:
+        return 0
 
 
 def _unlink(path: str) -> None:
@@ -279,16 +346,69 @@ def _default_ready_probe(world: str) -> bool:
     return gz_cli.world_stats(world) is not None
 
 
-def _default_live_worlds() -> list[str]:
+def _default_live_worlds() -> list[str] | None:
     from gazebo_mcp.bridge import gz_cli
 
     return gz_cli.list_worlds()
+
+
+def _default_is_published(world: str) -> bool:
+    """Whether a listed world exists: a mere listener puts its topic in the listing too."""
+    from gazebo_mcp.bridge import gz_cli
+
+    info = gz_cli.topic_info(f"/world/{world}/stats")
+    return info is None or info["publishers"]
 
 
 def _default_gz_bin() -> str | None:
     from gazebo_mcp.bridge import gz_cli
 
     return gz_cli.gz_bin()
+
+
+def _listener_groups(host: str, port: int) -> set[int]:
+    """Process groups of the local processes listening on ``host:port`` (IPv4, Linux)."""
+    try:
+        wanted = {socket.inet_aton(host)[::-1].hex().upper(), "00000000"}
+        with open("/proc/net/tcp", encoding="ascii") as table:
+            rows = [line.split() for line in table.readlines()[1:]]
+    except OSError:
+        return set()
+    inodes = set()
+    for row in rows:
+        address, local_port = row[1].split(":")
+        if row[3] == "0A" and int(local_port, 16) == port and address in wanted:
+            inodes.add(f"socket:[{row[9]}]")
+    groups: set[int] = set()
+    if not inodes:
+        return groups
+    for directory in glob.glob("/proc/[0-9]*"):
+        try:
+            for fd in os.listdir(f"{directory}/fd"):
+                if os.readlink(f"{directory}/fd/{fd}") in inodes:
+                    groups.add(os.getpgid(int(os.path.basename(directory))))
+                    break
+        except OSError:  # gone, or another user's
+            continue
+    return groups
+
+
+def _default_conflict_probe(world: str, pgid: int) -> str | None:
+    """Why ``world`` is not (only) the Gazebo in group ``pgid``; ``None`` if nothing says so."""
+    from gazebo_mcp.bridge import gz_cli
+
+    result = gz_cli.run_gz(["topic", "-i", "-t", f"/world/{world}/stats"], 5.0)
+    if result is None:
+        return None
+    publishers = result.stdout.split("Subscribers [")[0]
+    endpoints = set(re.findall(r"tcp://([0-9.]+):(\d+)", publishers))
+    if len(endpoints) > 1:
+        return f"{len(endpoints)} servers publish world {world!r}"
+    for host, port in endpoints:
+        groups = _listener_groups(host, int(port))
+        if groups and pgid not in groups:
+            return f"world {world!r} is published by another process than the one just started"
+    return None
 
 
 class GzProcessManager:
@@ -298,11 +418,13 @@ class GzProcessManager:
         self,
         command_builder: Callable[..., list[str]] = build_gz_command,
         ready_probe: Callable[[str], bool] | None = None,
-        live_worlds: Callable[[], list[str]] | None = None,
+        live_worlds: Callable[[], list[str] | None] | None = None,
         gz_bin: Callable[[], str | None] | None = None,
         bridge_bin: Callable[[], str | None] = parameter_bridge_bin,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        conflict_probe: Callable[[str, int], str | None] | None = None,
+        is_published: Callable[[str], bool] | None = None,
     ):
         self._command_builder = command_builder
         self._ready_probe = ready_probe or _default_ready_probe
@@ -315,27 +437,70 @@ class GzProcessManager:
         self._handle: GzWorldHandle | None = None
         self._gz: _Supervised | None = None
         self._bridge: _Supervised | None = None
+        self._conflict_probe = conflict_probe or _default_conflict_probe
+        self._is_published = is_published or _default_is_published
+        self._died: dict | None = None
+        # stop() counts up, so that a start() in progress knows to give up.
+        self._stop_requests = 0
+        self._stop_count_lock = threading.Lock()
+        self._cancelled_world: str | None = None
 
     @property
     def handle(self) -> GzWorldHandle | None:
+        self._refresh()
+        return self._handle
+
+    @property
+    def died(self) -> dict | None:
+        """The managed world that ended by itself, until ``stop()`` or a new ``start()``.
+
+        Keys: world, exit_code, log_tail, record_path, tlog_bytes.
+        """
+        self._refresh()
+        return self._died
+
+    def _refresh(self) -> None:
         # Never block here: a start() in progress can hold the lock for a long time.
         if self._lock.acquire(blocking=False):
             try:
                 self._forget_if_exited()
             finally:
                 self._lock.release()
-        return self._handle
 
     def is_managed(self, world: str) -> bool:
         handle = self.handle
         return handle is not None and handle.world == world
 
     def _forget_if_exited(self) -> None:
-        if self._gz is not None and self._gz.process.poll() is not None:
-            # A supervisor that was killed could not clean up its group.
-            _kill_group(self._gz.process.pid)
-            self._gz = None
-            self._handle = None
+        gz, handle = self._gz, self._handle
+        if gz is None or not _exited(gz.process):
+            return
+        # A supervisor that was killed could not clean up its group.
+        _kill_group(gz.process)
+        code = gz.process.wait(timeout=5)
+        self._died = {
+            "world": handle.world,
+            "exit_code": code if code >= 0 else 128 - code,
+            "log_tail": _log_tail(gz.log_path),
+            "record_path": handle.record_path,
+            "tlog_bytes": _tlog_bytes(handle.record_path),
+        }
+        _unlink(gz.log_path)
+        self._gz = self._handle = None
+        if self._bridge is not None:
+            # Tell its supervisor now; whoever can block reaps it later.
+            self._bridge.process.stdin.close()
+
+    def _watch(self, process: subprocess.Popen) -> None:
+        """Clean up as soon as the world ends, not only when somebody asks."""
+        try:
+            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+        except ChildProcessError:  # reaped already
+            pass
+        with self._lock:
+            self._forget_if_exited()
+            if self._gz is None:
+                self._stop_bridge()
 
     def start(
         self,
@@ -348,7 +513,15 @@ class GzProcessManager:
         headless_rendering: bool = True,
         ready_timeout: float = 30.0,
     ) -> GzWorldHandle:
+        ticket = self._stop_requests
+
+        def check_cancelled() -> None:
+            if self._stop_requests != ticket:
+                self._cancelled_world = world
+                raise GzStartError("WORLD_START_FAILED", "the start was cancelled by world_stop")
+
         with self._lock:
+            self._cancelled_world = None
             self._forget_if_exited()
             if self._handle is not None:
                 raise GzStartError(
@@ -369,12 +542,21 @@ class GzProcessManager:
                 world = "default" if playback_path is not None else world_name_from_sdf(sdf_path)
             except (OSError, ValueError) as exc:
                 raise GzStartError("WORLD_START_FAILED", str(exc)) from exc
-            if world in self._live_worlds():
+            live = self._live_worlds()
+            if live is None:
                 raise GzStartError(
-                    "WORLD_ALREADY_RUNNING",
-                    f"{world!r}: a world of this name is already running and is not managed "
-                    "by this server",
+                    "WORLD_START_FAILED",
+                    "cannot list the running worlds (gz topic -l failed or timed out); not "
+                    f"starting, as a world named {world!r} may already be running",
                 )
+            taken = (
+                f"{world!r}: a world of this name is already running and is not managed "
+                "by this server"
+            )
+            # The listing can miss a world, so this very world is probed too. Not at the
+            # same time: the probe's own subscription would put the world in the listing.
+            if (world in live and self._is_published(world)) or self._ready_probe(world):
+                raise GzStartError("WORLD_ALREADY_RUNNING", taken)
 
             env = os.environ.copy()
             warnings: list[str] = []
@@ -387,12 +569,16 @@ class GzProcessManager:
                         "gz-transport log schema not found; the recording may be empty or unreadable"
                     )
 
+            check_cancelled()
+
             began = self._clock()
             gz = _spawn(command, env)
             try:
-                self._wait_ready(gz, world, ready_timeout)
+                self._wait_ready(gz, world, ready_timeout, check_cancelled)
                 ready_after = self._clock() - began
+                warnings += [f"gz sim reported: {line}" for line in _log_errors(gz.log_path)]
                 bridge_pid = self._start_bridge(world, env, warnings) if with_ros_bridge else None
+                check_cancelled()
             except BaseException:
                 self._stop_bridge()
                 _shutdown([gz], 12.0)
@@ -400,6 +586,7 @@ class GzProcessManager:
                 raise
 
             self._gz = gz
+            self._died = None
             self._handle = GzWorldHandle(
                 world=world,
                 pid=gz.process.pid,
@@ -412,16 +599,29 @@ class GzProcessManager:
                 ready_after_s=ready_after,
                 warnings=warnings,
             )
+            threading.Thread(
+                target=self._watch, args=(gz.process,), name="gz-world-watch", daemon=True
+            ).start()
             return self._handle
 
-    def _wait_ready(self, gz: _Supervised, world: str, ready_timeout: float) -> None:
+    def _wait_ready(
+        self,
+        gz: _Supervised,
+        world: str,
+        ready_timeout: float,
+        check_cancelled: Callable[[], None],
+    ) -> None:
         deadline = self._clock() + ready_timeout
         while True:
-            code = gz.process.poll()
-            if code is not None:
+            check_cancelled()
+            if _exited(gz.process):
+                code = gz.process.wait(timeout=5)
                 reason = f"Gazebo exited with code {code} before it was ready"
                 break
             if self._ready_probe(world):
+                # The answer may come from a Gazebo somebody else started meanwhile.
+                if conflict := self._conflict_probe(world, gz.process.pid):
+                    raise GzStartError("WORLD_ALREADY_RUNNING", conflict)
                 return
             if self._clock() >= deadline:
                 reason = f"world {world!r} was not ready after {ready_timeout:g} s"
@@ -443,7 +643,7 @@ class GzProcessManager:
             return None
         self._bridge = bridge
         self._sleep(BRIDGE_SETTLE_S)
-        if bridge.process.poll() is not None:
+        if _exited(bridge.process):
             self._stop_bridge()
             warnings.append(f"parameter_bridge exited; {consequence}")
             return None
@@ -456,37 +656,44 @@ class GzProcessManager:
             self._bridge = None
 
     def stop(self, timeout: float = 12.0) -> dict:
+        """Stop the world, interrupting a start in progress.
+
+        ``stopped``, ``world``, ``forced``, ``record_path``, ``tlog_bytes``; also
+        ``cancelled_start`` when a start was interrupted, or, when the world had
+        already ended by itself, ``died``, ``exit_code`` and ``log_tail``.
+        """
+        with self._stop_count_lock:
+            self._stop_requests += 1
         with self._lock:
             self._forget_if_exited()
             handle = self._handle
             if handle is None:
                 self._stop_bridge()
-                return {
+                result = {
                     "stopped": False,
                     "world": None,
                     "forced": False,
                     "record_path": None,
                     "tlog_bytes": None,
                 }
+                died, self._died = self._died, None
+                cancelled, self._cancelled_world = self._cancelled_world, None
+                if died is not None:
+                    result.update(died, died=True)
+                elif cancelled is not None:
+                    result.update(stopped=True, world=cancelled, cancelled_start=True)
+                return result
             children = [c for c in (self._bridge, self._gz) if c is not None]
             forced = _shutdown(children, timeout)
-            if not forced:
-                for child in children:
-                    _unlink(child.log_path)
+            for child in children:
+                _unlink(child.log_path)
             self._gz = self._bridge = self._handle = None
-
-            tlog_bytes = None
-            if handle.record_path is not None:
-                try:
-                    tlog_bytes = os.path.getsize(os.path.join(handle.record_path, "state.tlog"))
-                except OSError:
-                    tlog_bytes = 0
             return {
                 "stopped": True,
                 "world": handle.world,
                 "forced": forced,
                 "record_path": handle.record_path,
-                "tlog_bytes": tlog_bytes,
+                "tlog_bytes": _tlog_bytes(handle.record_path),
             }
 
 

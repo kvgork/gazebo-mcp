@@ -6,6 +6,7 @@ import select
 import signal
 import subprocess
 import sys
+import tempfile
 import textwrap
 import threading
 import time
@@ -538,6 +539,7 @@ def test_parent_death_takes_the_world_down(tmp_path):
             live_worlds=lambda: [],
             gz_bin=lambda: "gz",
             bridge_bin=lambda: None,
+            conflict_probe=lambda name, pgid: None,
         )
         # Start from a thread that ends, as asyncio.to_thread would.
         thread = threading.Thread(target=manager.start, args=(world,))
@@ -570,3 +572,227 @@ def test_parent_death_takes_the_world_down(tmp_path):
         parent.stdout.close()
         if pids and not group_gone(pids[0]):
             os.killpg(pids[0], signal.SIGKILL)
+
+
+# -- review findings ---------------------------------------------------------
+
+
+@pytest.fixture
+def private_tmp(tmp_path, monkeypatch):
+    """Send this test's gz_mcp_*.log files to a directory it can inspect."""
+    path = tmp_path / "logs"
+    path.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(path))
+    return path
+
+
+def logs(directory):
+    return sorted(directory.glob("gz_mcp_*.log"))
+
+
+def zombie_or_gone(pid):
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as stat:
+            return stat.read().rsplit(b")", 1)[1].split()[0] in (b"Z", b"X")
+    except OSError:
+        return True
+
+
+def test_unlistable_worlds_refuse_the_start(tmp_path, make_manager):
+    manager = make_manager(live_worlds=lambda: None)
+    with pytest.raises(GzStartError) as error:
+        manager.start(write_world(tmp_path), ready_timeout=15)
+    assert error.value.code == "WORLD_START_FAILED"
+    assert "list" in str(error.value)
+    assert not manager.pidfile.exists()
+
+
+def test_world_answering_before_the_spawn_refuses_the_start(tmp_path, make_manager):
+    manager = make_manager(ready_probe=lambda world: True)
+    with pytest.raises(GzStartError) as error:
+        manager.start(write_world(tmp_path), ready_timeout=15)
+    assert error.value.code == "WORLD_ALREADY_RUNNING"
+    assert not manager.pidfile.exists()
+
+
+def test_world_of_someone_else_is_not_adopted(tmp_path, make_manager, private_tmp):
+    seen = []
+
+    def conflict(world, pgid):
+        seen.append((world, pgid))
+        return "another process publishes this world"
+
+    manager = make_manager(conflict_probe=conflict)
+    with pytest.raises(GzStartError) as error:
+        manager.start(write_world(tmp_path), ready_timeout=15)
+    assert error.value.code == "WORLD_ALREADY_RUNNING"
+    assert seen and seen[0][0] == "dummy"
+    assert manager.handle is None and group_gone(seen[0][1])
+    assert logs(private_tmp) == []
+
+
+LISTENER = textwrap.dedent("""
+    import socket, sys, time
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sock.listen()
+    print(sock.getsockname()[1], flush=True)
+    time.sleep(60)
+""")
+
+
+def _topic_info(*ports):
+    publishers = "".join(f"  tcp://127.0.0.1:{port}, gz.msgs.WorldStatistics\n" for port in ports)
+    return f"Publishers [Address, Message Type]:\n{publishers}No subscribers on topic\n"
+
+
+def test_conflict_probe_tells_our_publisher_from_another(monkeypatch):
+    from gazebo_mcp.bridge import gz_cli
+
+    listener = subprocess.Popen(
+        [sys.executable, "-c", LISTENER], stdout=subprocess.PIPE, text=True,
+        start_new_session=True,
+    )
+    try:
+        port = int(listener.stdout.readline())
+        output = [_topic_info(port)]
+        monkeypatch.setattr(
+            gz_cli, "run_gz",
+            lambda args, timeout: subprocess.CompletedProcess(args, 0, output[0], ""),
+        )
+        probe = gz_process._default_conflict_probe
+        assert probe("dummy", listener.pid) is None
+        assert "another process" in probe("dummy", os.getpgrp())
+        output[0] = _topic_info(port, port + 1)
+        assert "2 servers" in probe("dummy", listener.pid)
+        # Nothing to go by is not a conflict.
+        monkeypatch.setattr(gz_cli, "run_gz", lambda args, timeout: None)
+        assert probe("dummy", os.getpgrp()) is None
+    finally:
+        listener.kill()
+        listener.wait(timeout=10)
+        listener.stdout.close()
+
+
+def test_errors_logged_by_a_running_gazebo_become_warnings(tmp_path, make_manager):
+    script = (
+        "print('[Msg] loading', flush=True)\n"
+        "print('[Err] [SystemLoader.cc:1] Failed to load system plugin', flush=True)\n"
+    ) + SLEEPER
+    manager = make_manager(script=script)
+    handle = manager.start(write_world(tmp_path), with_ros_bridge=False, ready_timeout=15)
+    assert len(handle.warnings) == 1
+    assert "Failed to load system plugin" in handle.warnings[0]
+    assert "loading" not in handle.warnings[0]
+
+
+def test_crashed_world_keeps_its_evidence(tmp_path, make_manager, private_tmp, monkeypatch):
+    monkeypatch.setattr(gz_process, "BRIDGE_SETTLE_S", 0.1)
+    binary = _fake_bridge(tmp_path, "import time; time.sleep(60)")
+    record = tmp_path / "rec"
+    record.mkdir()
+    (record / "state.tlog").write_bytes(b"12345")
+    script = "print('segfault soon', flush=True)\n" + SLEEPER
+    manager = make_manager(script=script, bridge_bin=lambda: binary)
+    handle = manager.start(write_world(tmp_path), record_path=str(record), ready_timeout=15)
+    assert manager.died is None
+
+    os.kill(read_pid(manager.pidfile), signal.SIGKILL)
+    # Nobody asks: the manager notices by itself and takes the bridge down.
+    assert wait_for(lambda: zombie_or_gone(handle.bridge_pid), 10), "bridge left running"
+    assert wait_for(lambda: logs(private_tmp) == [], 10), "logs left behind"
+    assert manager.handle is None
+    assert manager.died["world"] == "dummy"
+
+    result = manager.stop()
+    assert result["stopped"] is False and result["died"] is True
+    assert result["world"] == "dummy"
+    assert result["exit_code"] == 128 + signal.SIGKILL
+    assert "segfault soon" in result["log_tail"]
+    assert (result["record_path"], result["tlog_bytes"]) == (str(record), 5)
+    assert manager.died is None
+    assert "died" not in manager.stop()
+
+
+def test_a_new_start_clears_the_death(tmp_path, make_manager):
+    manager = make_manager()
+    world = write_world(tmp_path)
+    manager.start(world, ready_timeout=15)
+    os.kill(read_pid(manager.pidfile), signal.SIGKILL)
+    assert wait_for(lambda: manager.died is not None, 10)
+    manager.pidfile.unlink()
+    manager.probe_calls.clear()
+    manager.start(world, ready_timeout=15)
+    assert manager.died is None
+
+
+def test_stop_interrupts_a_start(tmp_path, make_manager, private_tmp):
+    manager = make_manager(ready_probe=lambda world: False)
+    outcomes = []
+
+    def run():
+        try:
+            manager.start(write_world(tmp_path), ready_timeout=60)
+        except GzStartError as exc:
+            outcomes.append(exc)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    child = read_pid(manager.pidfile)
+    began = time.monotonic()
+    result = manager.stop()
+    assert time.monotonic() - began < 10
+    thread.join(timeout=10)
+    assert result["stopped"] is True and result["cancelled_start"] is True
+    assert result["world"] == "dummy"
+    assert outcomes[0].code == "WORLD_START_FAILED" and "world_stop" in str(outcomes[0])
+    assert wait_for(lambda: gone(child), 8)
+    assert logs(private_tmp) == []
+    assert manager.stop()["stopped"] is False
+
+
+def test_a_reaped_child_is_never_signalled(monkeypatch):
+    process = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+    process.wait(timeout=10)
+    sent = []
+    monkeypatch.setattr(os, "killpg", lambda *args: sent.append(args))
+    assert gz_process._kill_group(process) is False
+    assert sent == []
+
+
+def test_killed_supervisor_takes_gazebo_along(tmp_path, supervise):
+    """Nobody is left to clean up: the supervisor is SIGKILLed and no one kills its group."""
+    pidfile = tmp_path / "child.pid"
+    supervisor = supervise(sys.executable, "-c", SLEEPER, str(pidfile))
+    child = read_pid(pidfile)
+    supervisor.kill()
+    supervisor.wait(timeout=10)
+    assert wait_for(lambda: zombie_or_gone(child), 8), "Gazebo survived its supervisor"
+
+
+@pytest.mark.parametrize(("how", "kept"), [("stdin_eof", False), ("sigterm", True)])
+def test_supervisor_removes_the_log_nobody_will_read(tmp_path, supervise, how, kept):
+    pidfile = tmp_path / "child.pid"
+    supervisor = supervise(sys.executable, "-c", SLEEPER, str(pidfile))
+    read_pid(pidfile)
+    supervisor.stdin.close() if how == "stdin_eof" else supervisor.terminate()
+    supervisor.wait(timeout=8)
+    assert (tmp_path / "sup.log").exists() is kept
+
+
+def test_a_listed_topic_that_nobody_publishes_is_not_a_world(tmp_path, make_manager):
+    """`gz topic -l` also lists a topic that only has a listener."""
+    name = gz_process.world_name_from_sdf(write_world(tmp_path))
+    manager = make_manager(live_worlds=lambda: [name], is_published=lambda world: False)
+    assert manager.start(write_world(tmp_path), ready_timeout=15).world == name
+
+    taken = make_manager(live_worlds=lambda: [name], is_published=lambda world: True)
+    with pytest.raises(GzStartError) as error:
+        taken.start(write_world(tmp_path), ready_timeout=15)
+    assert error.value.code == "WORLD_ALREADY_RUNNING"
+
+
+def test_log_tail_has_no_colour_codes(tmp_path):
+    log = tmp_path / "gz.log"
+    log.write_text("\x1b[1;31m[Err]\x1b[0m broken\n")
+    assert gz_process._log_tail(str(log)) == "[Err] broken"

@@ -54,10 +54,27 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
 
+      # A tag can be pushed on a commit CI never saw, so the release checks itself.
+      - uses: prefix-dev/setup-pixi@v0.10.0
+        with:
+          environments: dev
+          cache: true
+          locked: true
+
+      - name: Run suite (mock backend)
+        run: pixi run -e dev pytest -q -m "not gazebo" --timeout=300
+
+      - name: Smoke-test the installed wheel (no repo, no ROS2)
+        run: |
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install --quiet "$(ls dist/*.whl)"
+          cd /tmp
+          GAZEBO_BACKEND=mock /tmp/smoke/bin/python "$GITHUB_WORKSPACE/scripts/wheel_smoke.py"
+
       - name: Extract the CHANGELOG section for this version
         run: |
           python - <<'PY'
-          import os, pathlib, re
+          import os, pathlib, re, sys
 
           ref = os.environ.get("TAG") or os.environ["GITHUB_REF"].removeprefix("refs/tags/")
           version = re.escape(ref.lstrip("v"))
@@ -65,7 +82,9 @@ jobs:
           match = re.search(
               rf"^## \[{version}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.S | re.M
           )
-          body = match.group(1).strip() if match else f"See CHANGELOG.md for {ref}."
+          body = match.group(1).strip() if match else ""
+          if not body:
+              sys.exit(f"CHANGELOG.md has no section (or an empty one) for {ref}")
           pathlib.Path("release-notes.md").write_text(body + "\n")
           print(body[:400])
           PY

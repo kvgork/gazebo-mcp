@@ -7,7 +7,10 @@ and _use_real_gazebo() across model_management, sensor_tools,
 simulation_tools, and world_tools.
 """
 
+import asyncio
 import contextvars
+import threading
+import weakref
 
 from gazebo_mcp.bridge import ConnectionManager, GazeboBridgeNode
 from gazebo_mcp.bridge.config import GazeboBackend, GazeboConfig
@@ -17,6 +20,11 @@ from gazebo_mcp.utils.logger import get_logger
 _connection_manager: ConnectionManager | None = None
 _bridge_node: GazeboBridgeNode | None = None
 _logger = get_logger("bridge_helper")
+_singleton_lock = threading.Lock()
+# Every real bridge built here (the singleton and the HTTP sessions'), so that
+# they all follow world_start and world_stop.
+_real_bridges: "weakref.WeakSet" = weakref.WeakSet()
+_bridges_lock = threading.Lock()  # sessions are built in worker threads
 
 # Per-request bridge override (P3 isolation). When set (by the HTTP layer for a
 # given Mcp-Session-Id) ``get_bridge()`` returns THIS bridge instead of the
@@ -89,27 +97,50 @@ def get_bridge() -> GazeboBridgeNode:
         _logger.info("Created MOCK Gazebo bridge node (no ROS2 connection)")
         return _bridge_node
 
-    try:
-        if _connection_manager is None:
-            _connection_manager = ConnectionManager()
-            _connection_manager.connect(timeout=10.0)
-            _logger.info("Connected to ROS2")
+    with _singleton_lock:
+        if _bridge_node is None:
+            try:
+                if _connection_manager is None:
+                    # Kept only once connected, so that a failure is retried.
+                    _connection_manager = _connect()
+                    _logger.info("Connected to ROS2")
 
-        config = GazeboConfig.from_environment()
-        _bridge_node = GazeboBridgeNode(
-            _connection_manager.get_node(),
-            config=config,
-            world=get_active_world() or config.world_name,
-        )
-        _logger.info("Created Gazebo bridge node")
-
+                _bridge_node = _real_bridge(_connection_manager)
+                _logger.info("Created Gazebo bridge node")
+            except GazeboMCPError:
+                raise  # e.g. GAZEBO_NOT_RUNNING from auto detection keeps its own code
+            except Exception as e:
+                _logger.error("Failed to create bridge", error=str(e))
+                raise ROS2NotConnectedError(f"Failed to connect to ROS2/Gazebo: {e}") from e
         return _bridge_node
 
-    except GazeboMCPError:
-        raise  # e.g. GAZEBO_NOT_RUNNING from auto detection keeps its own code
-    except Exception as e:
-        _logger.error("Failed to create bridge", error=str(e))
-        raise ROS2NotConnectedError(f"Failed to connect to ROS2/Gazebo: {e}") from e
+
+def _connect() -> ConnectionManager:
+    """A connected ``ConnectionManager``; nothing is left behind on failure."""
+    manager = ConnectionManager()
+    try:
+        manager.connect(timeout=10.0)
+    except BaseException:
+        _disconnect(manager)
+        raise
+    return manager
+
+
+def _disconnect(manager) -> None:
+    try:
+        manager.disconnect()
+    except Exception as e:  # noqa: BLE001 - best-effort teardown
+        _logger.warning("Failed to disconnect from ROS2", error=str(e))
+
+
+def _real_bridge(manager) -> GazeboBridgeNode:
+    config = GazeboConfig.from_environment()
+    bridge = GazeboBridgeNode(manager.get_node(), config=config, world=config.world_name)
+    with _bridges_lock:
+        _real_bridges.add(bridge)
+    # After registering: a world_start that finishes now is not missed.
+    bridge.world = get_active_world() or config.world_name
+    return bridge
 
 
 async def get_bridge_for_ctx(ctx) -> GazeboBridgeNode:
@@ -141,11 +172,16 @@ async def get_bridge_for_ctx(ctx) -> GazeboBridgeNode:
             from gazebo_mcp.server.app import get_session
 
             session = await get_session(ctx)
-            if getattr(session, "bridge", None) is not None:
+            if session.bridge is None:
+                await session.ensure_bridge()
+            if session.bridge is not None:
                 return session.bridge
         except Exception as e:  # noqa: BLE001 — fall back to the singleton
             _logger.debug("Per-session bridge resolution failed; using singleton",
                           error=str(e))
+    if _current_bridge.get() is None and _bridge_node is None:
+        # Connecting blocks, so not on the event loop.
+        return await asyncio.to_thread(get_bridge)
     return get_bridge()
 
 
@@ -174,15 +210,33 @@ def build_fresh_bridge() -> GazeboBridgeNode:
 
     # Real backend: own a dedicated ConnectionManager so aclose() can tear it
     # down without touching the process singleton's connection.
-    manager = ConnectionManager()
-    manager.connect(timeout=10.0)
-    config = GazeboConfig.from_environment()
-    bridge = GazeboBridgeNode(
-        manager.get_node(), config=config, world=get_active_world() or config.world_name
-    )
+    manager = _connect()
+    try:
+        bridge = _real_bridge(manager)
+    except BaseException:
+        _disconnect(manager)
+        raise
     # Stash the owning manager on the bridge so the session can disconnect it.
     bridge._owning_connection_manager = manager  # type: ignore[attr-defined]
     return bridge
+
+
+def dispose_bridge(bridge) -> None:
+    """Release a bridge built by :func:`build_fresh_bridge` (blocks; not for the singleton)."""
+    for name in ("destroy", "close", "shutdown"):
+        close = getattr(bridge, name, None)
+        if close is not None:
+            try:
+                close()
+            except Exception as e:  # noqa: BLE001 - best-effort teardown
+                _logger.warning("Failed to close bridge", error=str(e))
+            break
+    # destroy() stops the bridge's event loop but leaves its file descriptors open.
+    loop = getattr(bridge, "_async_loop", None)
+    if loop is not None and not loop.is_running():
+        loop.close()
+    if (manager := getattr(bridge, "_owning_connection_manager", None)) is not None:
+        _disconnect(manager)
 
 
 def get_active_world() -> str | None:
@@ -205,13 +259,44 @@ def set_active_world(name: str | None) -> None:
     """Make ``name`` the default world; ``None`` returns to the configured one."""
     if backend_is_mock():
         get_bridge().active_world = name
-    elif _bridge_node is not None:
-        _bridge_node.world = name or GazeboConfig.from_environment().world_name
+        return
+    world = name or GazeboConfig.from_environment().world_name
+    with _bridges_lock:
+        bridges = [*_real_bridges, _bridge_node]
+    for bridge in bridges:
+        if bridge is not None:
+            bridge.world = world
 
 
 def resolve_world(world: str | None = None) -> str:
-    """The explicit ``world``, else the active one, else the configured one."""
-    return world or get_active_world() or GazeboConfig.from_environment().world_name
+    """The explicit ``world``, else the active one, else the configured one.
+
+    Raises ``MANAGED_WORLD_DIED`` instead of falling back when the world this
+    server started has ended by itself: the configured one may be the user's own.
+    """
+    if world:
+        return world
+    if not backend_is_mock():
+        _refuse_dead_world()
+    return get_active_world() or GazeboConfig.from_environment().world_name
+
+
+def _refuse_dead_world() -> None:
+    try:
+        from gazebo_mcp.bridge import gz_process
+    except ImportError:
+        return
+    died = getattr(gz_process.get_process_manager(), "died", None)
+    if died is not None:
+        raise GazeboMCPError(
+            f"World '{died['world']}', started by this server, ended by itself "
+            f"(exit code {died['exit_code']})",
+            "MANAGED_WORLD_DIED",
+            [
+                "world_stop reports its last log lines and recording",
+                "world_start starts a new world; or name one with the world argument",
+            ],
+        )
 
 
 def is_managed_world(world: str) -> bool:

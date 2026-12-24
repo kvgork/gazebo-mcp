@@ -5,7 +5,7 @@
 # This script installs and configures the Gazebo MCP server globally
 # so it's available in all Claude Code sessions.
 #
-# Usage: ./install_mcp_global.sh [--with-ros2]
+# Usage: ./install_mcp_global.sh [--with-ros2] [--mock]
 #
 
 set -e
@@ -21,6 +21,7 @@ NC='\033[0m' # No Color
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$SCRIPT_DIR"
 INSTALL_ROS2=false
+BACKEND=modern
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -29,11 +30,16 @@ while [[ $# -gt 0 ]]; do
             INSTALL_ROS2=true
             shift
             ;;
+        --mock)
+            BACKEND=mock
+            shift
+            ;;
         --help|-h)
-            echo "Usage: $0 [--with-ros2]"
+            echo "Usage: $0 [--with-ros2] [--mock]"
             echo ""
             echo "Options:"
             echo "  --with-ros2    Also install ROS2 Humble and Gazebo Harmonic"
+            echo "  --mock         Register the simulator-free mock backend (made-up world)"
             echo "  --help, -h     Show this help message"
             exit 0
             ;;
@@ -53,18 +59,24 @@ echo ""
 # Step 1: Check prerequisites
 echo -e "${YELLOW}[1/6] Checking prerequisites...${NC}"
 
-# Check Python 3.10+
-if ! command -v python3.10 &> /dev/null; then
-    if ! command -v python3.11 &> /dev/null; then
-        echo -e "${RED}✗ Python 3.10+ not found${NC}"
-        echo "Please install Python 3.10 or later:"
-        echo "  sudo apt install python3.10"
-        exit 1
-    else
-        PYTHON_CMD="python3.11"
+# Check Python 3.10+. rclpy only loads in the Python its ROS2 distro was built
+# for, so an installed Jazzy (3.12) goes before the default order.
+CANDIDATES="python3.10 python3.11 python3.12"
+if [ -f "/opt/ros/jazzy/setup.bash" ]; then
+    CANDIDATES="python3.12 $CANDIDATES"
+fi
+PYTHON_CMD=""
+for candidate in $CANDIDATES; do
+    if command -v "$candidate" &> /dev/null; then
+        PYTHON_CMD="$candidate"
+        break
     fi
-else
-    PYTHON_CMD="python3.10"
+done
+if [ -z "$PYTHON_CMD" ]; then
+    echo -e "${RED}✗ Python 3.10, 3.11 or 3.12 not found${NC}"
+    echo "Please install one of them, e.g.:"
+    echo "  sudo apt install python3.12"
+    exit 1
 fi
 echo -e "${GREEN}✓ Python found: $PYTHON_CMD${NC}"
 
@@ -143,10 +155,12 @@ else
     echo -e "${YELLOW}[2/6] Skipping ROS2 installation (use --with-ros2 to install)${NC}"
 
     # Check if ROS2 is available
-    if [ -f "/opt/ros/humble/setup.bash" ]; then
+    if [ -f "/opt/ros/jazzy/setup.bash" ]; then
+        echo -e "${GREEN}✓ ROS2 Jazzy detected${NC}"
+    elif [ -f "/opt/ros/humble/setup.bash" ]; then
         echo -e "${GREEN}✓ ROS2 Humble detected${NC}"
     else
-        echo -e "${YELLOW}⚠ ROS2 not found - MCP server will run in mock mode${NC}"
+        echo -e "${YELLOW}⚠ ROS2 not found${NC}"
         echo "  To install ROS2, run: $0 --with-ros2"
     fi
 fi
@@ -183,13 +197,16 @@ claude mcp remove gazebo 2>/dev/null || true
 MCP_COMMAND="$PYTHON_CMD"
 MCP_ARGS="-m gazebo_mcp"
 
-# Determine if ROS2 is available
-if [ -f "/opt/ros/humble/setup.bash" ]; then
-    ROS2_AVAILABLE="true"
-    echo "ROS2 detected - configuring for full functionality"
+# The mock backend is only used when asked for: without ROS2 the modern backend
+# reports errors instead of made-up data.
+if [ "$BACKEND" = mock ]; then
+    echo "Configuring the mock backend (--mock): no simulator, made-up world"
+elif [ -f "/opt/ros/jazzy/setup.bash" ] || [ -f "/opt/ros/humble/setup.bash" ]; then
+    echo "ROS2 detected - configuring the modern backend"
 else
-    ROS2_AVAILABLE="false"
-    echo "ROS2 not detected - configuring for mock mode"
+    echo -e "${YELLOW}⚠ ROS2 not detected - configuring the modern backend anyway.${NC}"
+    echo "  Simulator tools will return errors until ROS2 and Gazebo are installed."
+    echo "  For the simulator-free mock backend, run: $0 --mock"
 fi
 
 # Create temporary wrapper script for proper environment setup
@@ -202,9 +219,15 @@ cat > "$WRAPPER_SCRIPT" << 'WRAPPER_EOF'
 # Automatically sources ROS2 environment if available
 
 # Source ROS2 if available
-if [ -f "/opt/ros/humble/setup.bash" ]; then
-    source /opt/ros/humble/setup.bash
-fi
+for setup in /opt/ros/jazzy/setup.bash /opt/ros/humble/setup.bash; do
+    if [ -f "$setup" ]; then
+        source "$setup"
+        break
+    fi
+done
+
+export GAZEBO_BACKEND="${GAZEBO_BACKEND:-BACKEND_PLACEHOLDER}"
+export GAZEBO_WORLD_NAME="${GAZEBO_WORLD_NAME:-empty}"
 
 # Set Python path
 export PYTHONPATH="PROJECT_ROOT_PLACEHOLDER/src:PROJECT_ROOT_PLACEHOLDER:$PYTHONPATH"
@@ -216,6 +239,7 @@ WRAPPER_EOF
 # Replace placeholders
 sed -i "s|PROJECT_ROOT_PLACEHOLDER|$PROJECT_ROOT|g" "$WRAPPER_SCRIPT"
 sed -i "s|PYTHON_CMD_PLACEHOLDER|$PYTHON_CMD|g" "$WRAPPER_SCRIPT"
+sed -i "s|BACKEND_PLACEHOLDER|$BACKEND|g" "$WRAPPER_SCRIPT"
 
 # Make executable
 chmod +x "$WRAPPER_SCRIPT"

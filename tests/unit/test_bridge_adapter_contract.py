@@ -13,6 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from gazebo_mcp.utils.exceptions import GazeboMCPError
+
 pytest.importorskip("geometry_msgs")
 
 from gazebo_mcp.bridge import GazeboBridgeNode, gz_cli  # noqa: E402
@@ -112,7 +114,7 @@ def mock():
     bridge.destroy()
 
 
-def check_common_payloads(bridge, camera_topic: str, set_running):
+def check_common_payloads(bridge, camera_topic: str, set_running, models_only: bool):
     async def run():
         assert set(await bridge.get_world_stats(world=W)) == STATS_KEYS
         assert await bridge.pause(world=W) is True
@@ -135,22 +137,26 @@ def check_common_payloads(bridge, camera_topic: str, set_running):
         contacts = await bridge.get_contacts(world=W)
         assert {"contacts", "topics", "observed_at_iterations"} <= set(contacts)
         assert await bridge.reset(world=W) is True
-        assert await bridge.reset(models_only=True, world=W) is True
+        if models_only:
+            assert await bridge.reset(models_only=True, world=W) is True
+        else:  # gz Harmonic ignores a model_only reset, so it is refused
+            with pytest.raises(GazeboMCPError):
+                await bridge.reset(models_only=True, world=W)
 
     asyncio.run(run())
 
 
 def test_modern_bridge_payloads(modern):
     bridge, fake = modern
-    check_common_payloads(bridge, CAMERA, lambda: None)
-    assert fake.paused is False  # both resets kept the pause state
+    check_common_payloads(bridge, CAMERA, lambda: None, models_only=False)
+    assert fake.paused is False  # the reset kept the pause state
 
 
 def test_mock_bridge_payloads(mock):
     mock.adapter.load_initial_entities(
         W, {"box": {"position": [0, 0, 0.5], "orientation": [0, 0, 0, 1]}}
     )
-    check_common_payloads(mock, "/camera/image_raw", lambda: None)
+    check_common_payloads(mock, "/camera/image_raw", lambda: None, models_only=True)
 
 
 def _parameters(cls, name):

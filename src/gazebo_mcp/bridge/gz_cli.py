@@ -1,8 +1,8 @@
 """
 Every ``gz`` command-line call and output parser (stdlib only).
 
-Nothing here raises for a missing binary or a timeout: callers get ``None``,
-``[]`` or ``False`` and decide what that means. ``gz`` exit codes prove nothing
+Nothing here raises for a missing binary or a timeout: callers get ``None`` or
+``False`` and decide what that means. ``gz`` exit codes prove nothing
 (a service call that times out still exits 0), so results are read from output.
 
 All functions block; async callers must run them in an executor.
@@ -10,6 +10,7 @@ All functions block; async callers must run them in an executor.
 
 import ast
 import base64
+import contextlib
 import json
 import re
 import shutil
@@ -23,11 +24,22 @@ from typing import IO
 _RESET_KINDS = ("all", "model_only", "time_only")
 _STRINGMSG_PREFIX = 'data: "'
 _WORLD_STATS_TOPIC = re.compile(r"^/world/([^/]+)/stats$")
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# gz writes several diagnostics on one line; each starts with one of these.
+_DIAGNOSTIC = re.compile(r"(?=Error Code \d+:|Error \[|Warning \[)")
+_UNRESOLVED_URI = re.compile(r"Msg: Unable to find uri\[([^\]]*)\]")
+# `gz topic -l` takes about 2 s.
+_LIST_TIMEOUT_S = 8.0
+# Physics steps one request may ask for.
+MAX_STEPS = 1_000_000
 
 
 def gz_bin() -> str | None:
     """Path of the ``gz`` executable, or ``None``."""
     return shutil.which("gz")
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def run_gz(args: list[str], timeout: float) -> subprocess.CompletedProcess | None:
@@ -36,7 +48,7 @@ def run_gz(args: list[str], timeout: float) -> subprocess.CompletedProcess | Non
     if binary is None:
         return None
     try:
-        return subprocess.run(
+        result = subprocess.run(
             [binary, *args],
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -46,6 +58,9 @@ def run_gz(args: list[str], timeout: float) -> subprocess.CompletedProcess | Non
         )
     except (FileNotFoundError, PermissionError, subprocess.TimeoutExpired):
         return None
+    # gz colours its messages even when they do not go to a terminal.
+    result.stdout, result.stderr = _ANSI.sub("", result.stdout), _ANSI.sub("", result.stderr)
+    return result
 
 
 def parse_last_json_object(text: str) -> dict | None:
@@ -111,9 +126,12 @@ def world_stats(world: str, timeout: float = 3.0) -> dict | None:
     return None if obj is None else parse_world_stats(obj)
 
 
-def list_worlds(timeout: float = 3.0) -> list[str]:
-    """Names of the worlds with a statistics topic."""
-    matches = (_WORLD_STATS_TOPIC.match(topic) for topic in topic_list(timeout))
+def list_worlds(timeout: float = _LIST_TIMEOUT_S) -> list[str] | None:
+    """Names of the worlds with a statistics topic; ``None`` if the listing failed."""
+    topics = topic_list(timeout)
+    if topics is None:
+        return None
+    matches = (_WORLD_STATS_TOPIC.match(topic) for topic in topics)
     return [match.group(1) for match in matches if match]
 
 
@@ -220,11 +238,11 @@ def pose_snapshot(world: str, timeout: float = 3.0) -> dict[str, dict] | None:
     return None if obj is None else parse_pose_snapshot(obj)
 
 
-def topic_list(timeout: float = 3.0) -> list[str]:
-    """Advertised gz topics; ``[]`` when none or ``gz`` is unavailable."""
+def topic_list(timeout: float = _LIST_TIMEOUT_S) -> list[str] | None:
+    """Advertised gz topics; ``None`` when the listing failed or timed out."""
     result = run_gz(["topic", "-l"], timeout)
-    if result is None:
-        return []
+    if result is None or result.returncode != 0:
+        return None
     return [line.strip() for line in result.stdout.splitlines() if line.strip().startswith("/")]
 
 
@@ -247,16 +265,22 @@ def topic_info(topic: str, timeout: float = 8.0) -> dict[str, bool] | None:
     return None if result is None else parse_topic_info(result.stdout)
 
 
-def contact_topics(world: str, model: str | None = None, timeout: float = 3.0) -> list[str]:
+def contact_topics(
+    world: str, model: str | None = None, timeout: float = _LIST_TIMEOUT_S
+) -> list[str] | None:
     """
     Contact sensor topics of ``world``, optionally of one model.
 
     Only default sensor topic names (``.../model/M/.../sensor/S/contact``) are found.
+    ``None`` when the listing failed.
     """
+    topics = topic_list(timeout)
+    if topics is None:
+        return None
     prefix = f"/world/{world}/model/"
     return [
         topic
-        for topic in topic_list(timeout)
+        for topic in topics
         if topic.startswith(prefix)
         and "/sensor/" in topic
         and topic.endswith("/contact")
@@ -332,6 +356,33 @@ def close_subscription(handle: Subscription) -> None:
         handle.output.close()
 
 
+def _last_message(output: IO[bytes]) -> dict | None:
+    """
+    The last complete message in ``output``, one JSON object per line.
+
+    A camera records hundreds of megabytes, so only the tail is read.
+    """
+    size = output.seek(0, 2)
+    length = 1 << 16
+    while True:
+        start = max(0, size - length)
+        output.seek(start)
+        lines = output.read().split(b"\n")
+        if start:
+            del lines[0]  # cut off by the read
+        for line in reversed(lines):
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(message, dict):
+                return message
+        if not start:
+            output.seek(0)
+            return parse_last_json_object(output.read().decode("utf-8", errors="replace"))
+        length *= 4
+
+
 def collect_subscription(handle: Subscription, settle: float = 0.2) -> dict | None:
     """
     Wait ``settle`` seconds, stop the child and return the last complete message.
@@ -348,8 +399,7 @@ def collect_subscription(handle: Subscription, settle: float = 0.2) -> dict | No
         except subprocess.TimeoutExpired:
             handle.proc.kill()
             handle.proc.wait()
-        handle.output.seek(0)
-        return parse_last_json_object(handle.output.read().decode("utf-8", errors="replace"))
+        return _last_message(handle.output)
     finally:
         close_subscription(handle)
 
@@ -421,29 +471,76 @@ def generate_world_sdf(world: str, timeout: float = 8.0) -> str | None:
         return None
 
 
+def spawns_model(sdf: str) -> bool:
+    """Whether spawning ``sdf`` adds a model (lights and actors are not listed as models)."""
+    return any(tag in sdf for tag in ("<model", "<robot", "<include"))
+
+
+def parse_physics(sdf: str) -> dict[str, float]:
+    """``step_size`` and ``rtf`` of a world's ``<physics>`` element, as far as it has them."""
+    try:
+        physics = ET.fromstring(sdf).find("world/physics")
+    except ET.ParseError:
+        return {}
+    found = {}
+    for key, tag in (("step_size", "max_step_size"), ("rtf", "real_time_factor")):
+        text = None if physics is None else physics.findtext(tag)
+        with contextlib.suppress(TypeError, ValueError):
+            found[key] = float(text)
+    return found
+
+
+def _sdf_errors(output: str) -> tuple[list[str], bool]:
+    """Unresolved URIs of ``gz sdf -k`` output, and whether anything else is wrong."""
+    unresolved, reading_errors, other = [], False, False
+    for line in _ANSI.sub("", output).splitlines():
+        for part in _DIAGNOSTIC.split(line):
+            if not part.startswith("Error"):
+                continue
+            uri = _UNRESOLVED_URI.search(part)
+            if uri:
+                unresolved.append(uri.group(1))
+            elif "Error reading element" in part:
+                reading_errors = True
+            # sdformat announces every unresolved URI this way first.
+            elif "sdf::findFile()" not in part:
+                other = True
+    return unresolved, other or (reading_errors and not unresolved)
+
+
 def validate_sdf(path: str, timeout: float = 15.0) -> dict:
     """
     Check an SDF file with ``gz sdf -k``.
 
-    Without ``gz`` only XML well-formedness is checked (``validator: "xml-only"``).
+    ``valid`` is ``None`` when the file could not be fully checked: a timeout, or
+    the only errors are URIs (listed in ``unresolved``) that ``gz sdf -k``
+    cannot resolve, such as ``model://`` and Fuel ones. Without ``gz`` only XML
+    well-formedness is checked (``validator: "xml-only"``).
     """
+
+    def verdict(valid, messages, validator="gz sdf -k", unresolved=()):
+        return {
+            "valid": valid,
+            "messages": messages,
+            "validator": validator,
+            "unresolved": list(unresolved),
+        }
+
     if gz_bin() is None:
         try:
             ET.parse(path)
         except (ET.ParseError, OSError) as exc:
-            return {"valid": False, "messages": [str(exc)], "validator": "xml-only"}
-        return {"valid": True, "messages": [], "validator": "xml-only"}
+            return verdict(False, [str(exc)], "xml-only")
+        return verdict(True, [], "xml-only")
 
     result = run_gz(["sdf", "-k", path], timeout)
     if result is None:
-        return {"valid": False, "messages": ["gz sdf -k timed out"], "validator": "gz sdf -k"}
+        return verdict(None, ["gz sdf -k timed out"])
+    output = result.stdout + "\n" + result.stderr
     messages = [
-        line.strip()
-        for line in (result.stdout + "\n" + result.stderr).splitlines()
-        if line.strip() and line.strip() != "Valid."
+        line.strip() for line in output.splitlines() if line.strip() and line.strip() != "Valid."
     ]
-    return {
-        "valid": result.returncode == 0 and "Valid." in result.stdout,
-        "messages": messages,
-        "validator": "gz sdf -k",
-    }
+    if result.returncode == 0 and "Valid." in result.stdout:
+        return verdict(True, messages)
+    unresolved, other = _sdf_errors(output)
+    return verdict(None if unresolved and not other else False, messages, unresolved=unresolved)
