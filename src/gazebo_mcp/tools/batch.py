@@ -3,7 +3,12 @@ Comparable batch runs: reset, set poses, step, check; once per run.
 """
 
 from gazebo_mcp.bridge.gz_cli import MAX_STEPS
-from gazebo_mcp.tools._bridge_helper import get_bridge, is_managed_world, resolve_world
+from gazebo_mcp.tools._bridge_helper import (
+    get_bridge,
+    is_managed_world,
+    reset_warnings,
+    resolve_world,
+)
 from gazebo_mcp.tools._errors import fail
 from gazebo_mcp.tools.observe import is_number, validate_expect, world_step_observe
 from gazebo_mcp.tools.scene import scene_set_state
@@ -198,6 +203,7 @@ async def world_run_batch(
                 "truncated": truncated,
                 "paused": paused,
                 "world": world,
+                "warnings": reset_warnings(world) if reset_between else [],
             },
         )
     except Exception as e:  # noqa: BLE001

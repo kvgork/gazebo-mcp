@@ -14,7 +14,12 @@ transport) always receive a well-formed payload.
 
 import asyncio
 
-from gazebo_mcp.tools._bridge_helper import get_bridge, is_managed_world, resolve_world
+from gazebo_mcp.tools._bridge_helper import (
+    get_bridge,
+    is_managed_world,
+    reset_warnings,
+    resolve_world,
+)
 from gazebo_mcp.tools._errors import fail, too_many_steps
 from gazebo_mcp.utils import OperationResult
 
@@ -275,6 +280,7 @@ async def world_reset(
                 "paused": paused,
                 "sim_time": stats.get("sim_time"),
                 "world": world,
+                "warnings": reset_warnings(world),
             },
         )
     except Exception as e:  # noqa: BLE001

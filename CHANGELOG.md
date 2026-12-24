@@ -96,6 +96,8 @@ and `sensor_snapshot`.
   name can be told apart. A world that this server started and that ended by
   itself is `MANAGED_WORLD_DIED`; `world_stop` then returns `exit_code` and
   `log_tail`. Stopping a start in progress returns `cancelled_start`.
+- `warnings` on `world_reset` and `world_run_batch` when the world is being recorded:
+  Gazebo replays a recording that contains a reset with an empty scene.
 - `verified` on `scene_spawn` and `scene_set_state`, `clamped` and the requested
   values on actuation, and `valid: null` with `unresolved` from `world_validate`
   for files with `model://` or Fuel URIs.

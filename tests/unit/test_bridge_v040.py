@@ -735,3 +735,13 @@ def test_missing_joint_values_are_null_not_zero(monkeypatch):
         bridge.destroy()
     assert joints[0] == {"name": "a", "position": 0.5, "velocity": None, "effort": None}
     assert joints[1]["position"] is None
+
+
+@pytest.mark.parametrize("record_path, count", [("/tmp/rec", 1), (None, 0)])
+def test_resetting_a_recorded_world_warns_about_the_replay(monkeypatch, record_path, count):
+    assert _bridge_helper.reset_warnings("w") == []  # mock never records
+    monkeypatch.setenv("GAZEBO_BACKEND", "modern")
+    manager = Mock(handle=Mock(world="w", record_path=record_path))
+    monkeypatch.setattr(gz_process, "get_process_manager", lambda: manager)
+    assert len(_bridge_helper.reset_warnings("w")) == count
+    assert _bridge_helper.reset_warnings("another") == []

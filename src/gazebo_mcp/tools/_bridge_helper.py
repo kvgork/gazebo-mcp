@@ -308,6 +308,21 @@ def is_managed_world(world: str) -> bool:
     return gz_process.get_process_manager().is_managed(world)
 
 
+def reset_warnings(world: str) -> list[str]:
+    """What a full reset of ``world`` spoils: gz replays a recording with a reset empty."""
+    if backend_is_mock():
+        return []
+    from gazebo_mcp.bridge import gz_process
+
+    handle = gz_process.get_process_manager().handle
+    if handle is None or handle.world != world or handle.record_path is None:
+        return []
+    return [
+        "This world is being recorded, and Gazebo replays a recording that contains a "
+        "reset with an empty scene"
+    ]
+
+
 def use_real_gazebo() -> bool:
     """Whether a bridge object could be created (true for the mock backend too).
 

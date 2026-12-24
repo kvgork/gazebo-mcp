@@ -119,6 +119,7 @@ def test_reset_keeps_paused_rewinds_and_restores_loaded_entities(paused):
         "paused": paused,
         "sim_time": 0.0,
         "world": data["world"],
+        "warnings": [],
     }
     assert ok(scene.scene_list_models())["models"] == ["box"]
     assert ok(scene.scene_get_state(name="box"))["pose"]["position"][0] == 0

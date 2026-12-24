@@ -402,8 +402,9 @@ def _register_lifecycle_tools(mcp: FastMCP) -> None:
         ctx: Context | None = None,
     ) -> dict:
         """Play a recording (a record_path directory) in a headless Gazebo. The replay world is
-        named "default". A finished replay pauses on its last state and stays readable.
-        End it with world_stop.
+        named "default". A finished replay pauses on its last state and stays readable. A
+        recording that contains a world reset (world_reset, world_run_batch) replays with
+        an empty scene. End it with world_stop.
         """
         return await _lifecycle_call(
             ctx,
