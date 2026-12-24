@@ -75,7 +75,26 @@ _PHYSICS_SET: dict[tuple, dict[str, float]] = {}
 def _physics_key(world: str) -> tuple:
     """A restarted managed world has a new process, so old settings do not carry over."""
     handle = gz_process.get_process_manager().handle
-    return (world, None if handle is None else handle.pid)
+    return (world, handle.pid if handle is not None and handle.world == world else None)
+
+
+def _remembered_physics(world: str, iterations: int) -> dict[str, float]:
+    """
+    What this server last set, if that still holds.
+
+    A world somebody else started has no process to recognise a restart by; there,
+    iterations that went back mean a restart (or a reset, after which the world's
+    SDF is the safer guess).
+    """
+    key = _physics_key(world)
+    known = _PHYSICS_SET.get(key)
+    if known is None:
+        return {}
+    if key[1] is None and iterations < known["iterations"]:
+        del _PHYSICS_SET[key]
+        return {}
+    known["iterations"] = iterations
+    return known
 
 
 def _require_step_count(steps: int) -> None:
@@ -1277,7 +1296,7 @@ class ModernGazeboAdapter(GazeboInterface):
                     current[key], current[f"{key}_source"] = values[key], source
 
         take({"step_size": stats["step_size"]}, "world statistics")
-        take(_PHYSICS_SET.get(_physics_key(world), {}), "last set by this server")
+        take(_remembered_physics(world, stats["iterations"]), "last set by this server")
         if "step_size" not in current or "rtf" not in current:
             sdf = await self._cli(gz_cli.generate_world_sdf, world)
             if sdf is not None:
@@ -1315,9 +1334,10 @@ class ModernGazeboAdapter(GazeboInterface):
             raise ValueError("rtf must be positive")
         if step_size is None and rtf is None:
             return False  # nothing requested -> nothing applied
-        await self._require_world(world)
+        iterations = (await self._require_world(world))["iterations"]
+        _remembered_physics(world, iterations)  # drops what a restart made stale
 
-        sent = {}
+        sent = {"iterations": iterations}
         fields = []
         if step_size is not None:
             sent["step_size"] = float(step_size)

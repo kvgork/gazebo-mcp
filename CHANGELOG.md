@@ -138,6 +138,7 @@ and `sensor_snapshot`.
   replays with an empty scene.
 - On a real Gazebo, contact and camera reads typically take 2 to 6 seconds, and
   `world_start` about 10.
+- `world_pause` waits until a running step ends; it cannot interrupt one.
 - The real-time factor setting cannot be read back from Gazebo, so
   `world_set_physics` reports `rtf_verified: false`.
 - The `classic` and `sim_interfaces` adapters were not tested against a live

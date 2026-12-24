@@ -88,7 +88,10 @@ async def _verify_pose(bridge, name: str, target: dict, world: str) -> bool | No
         state = await asyncio.to_thread(bridge.get_model_state, name, world=world)
         if state is not None and _pose_reached(state.pose, target):
             return True
-    return False
+    # Another call may have let the world run meanwhile, and then the model moved on.
+    now = await bridge.get_world_stats(world=world)
+    still = now.get("paused") and now.get("iterations") == stats["iterations"]
+    return False if still else None
 
 
 async def scene_spawn(

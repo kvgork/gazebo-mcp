@@ -315,7 +315,8 @@ class Subscription:
 
 
 # A listener ends by itself after this many seconds, so one that outlives a killed
-# server cannot linger. The longest capture (a 30 s step cap) fits well within it.
+# server cannot linger. A camera step of thousands of steps in a very slow world can
+# take longer; its capture then fails with an error that says how far the world got.
 SUBSCRIPTION_MAX_S = "60"
 
 

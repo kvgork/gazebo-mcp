@@ -767,6 +767,25 @@ def test_set_state_that_did_nothing_fails(monkeypatch):
     assert (result.success, result.error_code) == (False, "POSE_NOT_APPLIED")
 
 
+def test_set_state_is_unknown_when_the_world_ran_during_the_readback(monkeypatch):
+    async def ignored(name, pose, twist=None, world="default"):
+        return True
+
+    load({"box": (0, 0, 1)})
+    ok(world.world_pause())
+    monkeypatch.setattr(bridge().adapter, "set_entity_state", ignored)
+    monkeypatch.setattr(scene, "_READBACK_DELAY_S", 0)
+    read, stepped = bridge().get_model_state, []
+
+    def read_while_stepping(name, **kwargs):
+        if not stepped:
+            stepped.append(run(bridge().adapter.step(5, world=kwargs["world"])))
+        return read(name, **kwargs)
+
+    monkeypatch.setattr(bridge(), "get_model_state", read_while_stepping)
+    assert ok(scene.scene_set_state("box", 1, 2, 3))["verified"] is False
+
+
 def test_set_state_on_a_running_world_is_unverified():
     load({"box": (0, 0, 1)})
     assert ok(scene.scene_set_state("box", 1, 2, 3))["verified"] is False

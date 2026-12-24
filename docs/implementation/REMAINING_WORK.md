@@ -186,13 +186,19 @@ scope. Recorded here so they are not rediscovered as surprises.
 - Replaying a recording that contains a world reset (today the scene is empty).
 - `confirm_unmanaged` for `sim_reset` and `gazebo_reset_simulation`, which reset a
   world this server did not start without asking.
+- A camera capture of thousands of steps in a world below about 0.17x real time
+  outlives its 60 s listener; it fails and says how many steps were done.
+- A subscribed `gz://sensor/{name}` keeps its topic when another world is started;
+  subscribe again. A resource read does not retry a ROS connection that failed when
+  the session opened; a tool call does.
+- `world_pause` cannot interrupt a running step; it waits for the step to end.
 
 ### Not verified in v0.4.0
 
 - The `classic` and `sim_interfaces` adapters against a live simulator.
 - Reading the real-time factor setting back from Gazebo (not possible today).
-- `actuate_*` delivering to a real bridge and joint controllers: the v0.4.0 live
-  test files only check the refusal without Gazebo.
+- A joint trajectory, and joint velocity or force commands, that really move a joint.
+  Wrenches and joint positions are tested live through `parameter_bridge`.
 
 ---
 

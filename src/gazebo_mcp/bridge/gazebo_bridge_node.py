@@ -199,10 +199,12 @@ class GazeboBridgeNode:
         Raises:
             GazeboTimeoutError: If the call exceeds timeout
         """
+        future = asyncio.run_coroutine_threadsafe(coro, self._async_loop)
         try:
-            future = asyncio.run_coroutine_threadsafe(coro, self._async_loop)
             return future.result(timeout=timeout)
         except concurrent.futures.TimeoutError as err:
+            # Still queued behind another call it would run after being reported failed.
+            future.cancel()
             raise GazeboTimeoutError("async_operation", timeout) from err
 
     def _dict_to_entity_pose(self, pose_dict: dict[str, Any]) -> EntityPose:

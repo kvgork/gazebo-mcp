@@ -1235,3 +1235,64 @@ def test_param_get_of_an_undeclared_parameter_on_gz_8(gz, adapter, monkeypatch):
     monkeypatch.setattr(adapter, "_gz_param", gz_param)
     with pytest.raises(KeyError):
         run(adapter.param_get("p", W))
+
+
+def test_a_listener_that_opens_after_the_cancellation_is_closed(gz, adapter, monkeypatch):
+    opening, release = threading.Event(), threading.Event()
+    real = gz.open_subscription
+
+    def slow(topic):
+        opening.set()
+        release.wait(5)
+        return real(topic)
+
+    monkeypatch.setattr(gz_cli, "open_subscription", slow)
+    gz.contact = [contact_topic(0)]
+
+    async def cancel():
+        task = asyncio.create_task(adapter.step_with_contacts(10, W))
+        assert await asyncio.to_thread(opening.wait, 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        release.set()
+        for _ in range(200):
+            if gz.handles and gz.handles[0].closed:
+                break
+            await asyncio.sleep(0.01)
+
+    run(cancel())
+    assert [handle.closed for handle in gz.handles] == [True]
+
+
+def test_a_call_reported_as_timed_out_is_not_carried_out_later():
+    """A reset waiting behind a long step must not happen after its caller gave up."""
+    node = GazeboBridgeNode.__new__(GazeboBridgeNode)
+    node._async_loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=node._async_loop.run_forever)
+    thread.start()
+    done = []
+
+    async def reset():
+        await asyncio.sleep(0.2)
+        done.append("reset")
+
+    try:
+        with pytest.raises(GazeboTimeoutError):
+            node._run_async(reset(), timeout=0.05)
+        time.sleep(0.4)
+        assert done == []
+    finally:
+        node._async_loop.call_soon_threadsafe(node._async_loop.stop)
+        thread.join()
+        node._async_loop.close()
+
+
+def test_physics_of_a_restarted_foreign_world_is_forgotten(gz, adapter, monkeypatch):
+    done = SimpleNamespace(returncode=0, stdout="data: true", stderr="")
+    monkeypatch.setattr(gz_cli, "run_gz", lambda args, timeout: done)
+    monkeypatch.setattr(gz_cli, "generate_world_sdf", lambda *args, **kwargs: None)
+    assert run(adapter.set_physics(rtf=0.1, world=W))
+    assert run(adapter.get_physics(W))["rtf"] == 0.1
+    gz.iterations = 5
+    assert "rtf" not in run(adapter.get_physics(W))
