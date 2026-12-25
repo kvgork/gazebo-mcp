@@ -1,6 +1,6 @@
 [workspace]
 name = "gazebo-mcp"
-version = "0.4.0"
+version = "0.4.1"
 description = "ROS2 Model Context Protocol Server for Gazebo Simulation"
 channels = [
     "https://prefix.dev/robostack-jazzy",

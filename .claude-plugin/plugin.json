@@ -1,7 +1,7 @@
 {
   "name": "gazebo-mcp",
   "description": "Control Gazebo simulations from Claude: start worlds, step physics, spawn and drive models, read cameras and contacts over ROS2.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "author": {
     "name": "Koen van Gorkom",
     "email": "gorkom.projects@gmail.com"

@@ -13,7 +13,7 @@
         "repo": "kvgork/gazebo-mcp"
       },
       "description": "Control Gazebo simulations from Claude: start worlds, step physics, spawn and drive models, read cameras and contacts over ROS2. Requires a local Gazebo + ROS2 install (pixi provides one).",
-      "version": "0.4.0"
+      "version": "0.4.1"
     }
   ]
 }

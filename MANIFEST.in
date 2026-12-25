@@ -13,6 +13,7 @@ graft examples
 exclude .mcp.json
 exclude server.json
 prune .claude-plugin
+prune skills
 prune .github
 prune .agent-state
 prune tests

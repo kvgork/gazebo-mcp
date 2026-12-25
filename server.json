@@ -3,7 +3,7 @@
   "name": "io.github.kvgork/gazebo-mcp",
   "title": "Gazebo MCP",
   "description": "Control Gazebo over ROS2: run worlds, step physics, drive models, read cameras and contacts.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "websiteUrl": "https://github.com/kvgork/gazebo-mcp",
   "repository": {
     "url": "https://github.com/kvgork/gazebo-mcp",
@@ -13,7 +13,7 @@
     {
       "registryType": "pypi",
       "identifier": "gazebo-mcp",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "transport": {
         "type": "stdio"
       },
