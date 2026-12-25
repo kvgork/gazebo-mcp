@@ -10,21 +10,14 @@ old servers (C3) is gated on — run against mock so it needs no Gazebo.
 """
 
 import json
-import sys
-from pathlib import Path
 
 import anyio
 import pytest
+from mcp.client.session import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-from mcp.client.session import ClientSession  # noqa: E402
-from mcp.client.streamable_http import streamablehttp_client  # noqa: E402
-
-from gz_mcp_server.server.app import build_app, MAX_HTTP_SESSIONS  # noqa: E402
-from tests.integration.test_p3_http import _UvicornServer  # noqa: E402
+from gazebo_mcp.server.app import MAX_HTTP_SESSIONS, build_app
+from tests.integration.test_p3_http import _UvicornServer
 
 SDF = "<?xml version='1.0'?><sdf version='1.7'><model name='m'><link name='l'/></model></sdf>"
 

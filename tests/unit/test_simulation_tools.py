@@ -10,24 +10,13 @@ Tests all 6 simulation control functions:
 - get_simulation_status
 """
 
-import pytest
-from unittest.mock import Mock, patch, MagicMock
-from datetime import datetime
+from unittest.mock import Mock, patch
 
-import sys
-from pathlib import Path
+import pytest
 
 # Add src to path:
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-from gazebo_mcp.tools import simulation_tools
-from gazebo_mcp.tools import _bridge_helper
-from gazebo_mcp.utils.exceptions import (
-    InvalidParameterError,
-    ROS2NotConnectedError,
-    GazeboMCPError
-)
+from gazebo_mcp.tools import _bridge_helper, simulation_tools
+from gazebo_mcp.utils.exceptions import GazeboMCPError, ROS2NotConnectedError
 
 
 class TestPauseSimulation:
@@ -207,6 +196,7 @@ class TestResetSimulation:
         """Test resetting simulation in real mode."""
         mock_bridge = Mock()
         mock_bridge.reset_simulation.return_value = True
+        mock_bridge.get_simulation_stats.return_value = {"simulation_time": 0.0}
 
         with patch.object(simulation_tools, 'use_real_gazebo', return_value=True):
             with patch.object(simulation_tools, 'get_bridge', return_value=mock_bridge):
@@ -417,12 +407,12 @@ class TestGetSimulationStatus:
         assert result.data["iterations"] == 123456
 
     def test_get_simulation_status_respects_paused_state(self):
-        """Test status reflects paused state."""
-        simulation_tools._simulation_paused = True
-
+        """Test status reflects the paused state the backend reports."""
         with patch.object(simulation_tools, 'use_real_gazebo', return_value=True):
             mock_time_result = Mock()
-            mock_time_result.data = {"simulation_time": 10.0, "real_time": 10.0, "iterations": 1000}
+            mock_time_result.data = {
+                "simulation_time": 10.0, "real_time": 10.0, "iterations": 1000, "paused": True,
+            }
 
             with patch.object(simulation_tools, 'get_simulation_time', return_value=mock_time_result):
                 result = simulation_tools.get_simulation_status()
@@ -547,6 +537,7 @@ class TestIntegrationScenarios:
             result2 = simulation_tools.get_simulation_status()
             # In mock mode when not connected, status shows paused=False
             # But the internal state is tracked separately
+            assert result2.data["paused"] is False
             assert simulation_tools._simulation_paused is True
 
     def test_reset_after_pause(self):
@@ -590,25 +581,18 @@ class TestListWorlds:
 
     def test_discover_worlds_fallback_on_no_cli(self):
         """Test _discover_worlds returns ['default'] when gz/ign CLI not available."""
-        import subprocess
         with patch('subprocess.run', side_effect=FileNotFoundError("gz not found")):
             worlds = simulation_tools._discover_worlds()
 
         assert worlds == ["default"]
 
-    def test_discover_worlds_parses_gz_output(self):
-        """Test _discover_worlds parses world names from gz service list output."""
-        import subprocess
-        mock_output = "/world/my_world/control\n/world/my_world/create\n/world/other/control\n"
-        mock_result = Mock()
-        mock_result.returncode = 0
-        mock_result.stdout = mock_output
-
-        with patch('subprocess.run', return_value=mock_result):
+    def test_discover_worlds_real_backend_uses_gz_cli(self, monkeypatch):
+        """On a real backend the worlds are exactly what gz reports."""
+        monkeypatch.setenv("GAZEBO_BACKEND", "modern")
+        with patch.object(simulation_tools.gz_cli, 'list_worlds', return_value=["my_world", "other"]):
             worlds = simulation_tools._discover_worlds()
 
-        assert "my_world" in worlds
-        assert "other" in worlds
+        assert worlds == ["my_world", "other"]
 
     def test_list_worlds_handles_exception(self):
         """Test list_worlds returns error on unexpected exception."""

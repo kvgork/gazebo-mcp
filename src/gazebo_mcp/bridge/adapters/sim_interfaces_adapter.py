@@ -41,16 +41,10 @@ re-exported from ``adapters/__init__`` for the same reason.
 """
 
 import asyncio
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from geometry_msgs.msg import Point, Pose, Quaternion, Vector3
 
-from ..gazebo_interface import (
-    EntityPose,
-    EntityTwist,
-    GazeboInterface,
-    WorldInfo,
-)
 from ...utils.exceptions import (
     GazeboNotRunningError,
     GazeboServiceError,
@@ -58,6 +52,13 @@ from ...utils.exceptions import (
     ModelNotFoundError,
 )
 from ...utils.logger import get_logger
+from ..gazebo_interface import (
+    EntityPose,
+    EntityTwist,
+    GazeboInterface,
+    WorldInfo,
+)
+from ._spin import SPIN_LOCK
 
 
 class SimInterfacesAdapter(GazeboInterface):
@@ -85,7 +86,7 @@ class SimInterfacesAdapter(GazeboInterface):
         self.default_world = default_world
         self.timeout = timeout
         self.logger = get_logger("sim_interfaces_adapter")
-        self._clients: Dict[str, Any] = {}
+        self._clients: dict[str, Any] = {}
         self.logger.info(
             f"Initialized REP-2018 sim_interfaces adapter (ns='{self.service_ns}')"
         )
@@ -111,17 +112,21 @@ class SimInterfacesAdapter(GazeboInterface):
         blocking spin runs in a thread-pool executor so the event loop stays free."""
         import rclpy
 
-        if not client.wait_for_service(timeout_sec=self.timeout):
+        loop = asyncio.get_running_loop()
+        if not await loop.run_in_executor(
+            None, lambda: client.wait_for_service(timeout_sec=self.timeout)
+        ):
             raise GazeboNotRunningError(
                 f"REP-2018 service for {op} not available "
                 f"(is a simulation_interfaces backend running under "
                 f"'{self.service_ns}'?)"
             )
         future = client.call_async(request)
-        loop = asyncio.get_event_loop()
 
         def _spin():
-            rclpy.spin_until_future_complete(self.node, future, timeout_sec=self.timeout)
+            with SPIN_LOCK:
+                if not future.done():
+                    rclpy.spin_until_future_complete(self.node, future, timeout_sec=self.timeout)
 
         await loop.run_in_executor(None, _spin)
         if not future.done():
@@ -210,7 +215,7 @@ class SimInterfacesAdapter(GazeboInterface):
             )
         return True
 
-    async def get_entity_state(self, name: str, world: str = "default") -> Dict[str, Any]:
+    async def get_entity_state(self, name: str, world: str = "default") -> dict[str, Any]:
         from simulation_interfaces.srv import GetEntityState
 
         req = GetEntityState.Request()
@@ -249,12 +254,12 @@ class SimInterfacesAdapter(GazeboInterface):
         self,
         name: str,
         pose: EntityPose,
-        twist: Optional[EntityTwist] = None,
+        twist: EntityTwist | None = None,
         world: str = "default",
     ) -> bool:
+        from geometry_msgs.msg import Twist
         from simulation_interfaces.msg import EntityState
         from simulation_interfaces.srv import SetEntityState
-        from geometry_msgs.msg import Twist
 
         req = SetEntityState.Request()
         req.entity = name
@@ -288,7 +293,7 @@ class SimInterfacesAdapter(GazeboInterface):
             )
         return True
 
-    async def list_entities(self, world: str = "default") -> List[str]:
+    async def list_entities(self, world: str = "default") -> list[str]:
         from simulation_interfaces.msg import EntityFilters
         from simulation_interfaces.srv import GetEntities
 
@@ -308,11 +313,10 @@ class SimInterfacesAdapter(GazeboInterface):
     async def get_world_properties(self, world: str = "default") -> WorldInfo:
         models = await self.list_entities(world)
         paused = await self._is_paused()
-        # REP-2018 core exposes no wall/sim clock via these services; report 0.0
-        # honestly rather than fabricate a time.
+        # REP-2018 core exposes no wall/sim clock via these services, so it is unknown.
         return WorldInfo(
             name=world or self.default_world,
-            sim_time=0.0,
+            sim_time=None,
             models=models,
             paused=paused,
         )
@@ -382,7 +386,7 @@ class SimInterfacesAdapter(GazeboInterface):
 
     async def step(
         self, steps: int = 1, world: str = "default", progress_cb=None
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Advance ``steps`` physics steps via StepSimulation.
 
         REP-2018 requires the simulation to be PAUSED for StepSimulation (an
@@ -406,11 +410,11 @@ class SimInterfacesAdapter(GazeboInterface):
                 f"{resp.result.error_message}",
             )
         # REP-2018 StepSimulation carries no post-step clock; report steps done.
-        return {"steps": int(steps), "sim_time": 0.0, "paused": True}
+        return {"steps": int(steps), "sim_time": None, "paused": True}
 
     # -- extra (not in the ABC): capability discovery -----------------------
 
-    async def get_simulator_features(self, world: str = "default") -> List[int]:
+    async def get_simulator_features(self, world: str = "default") -> list[int]:
         """Return the simulator's advertised REP-2018 feature codes
         (``simulation_interfaces/msg/SimulatorFeatures`` enum values)."""
         from simulation_interfaces.srv import GetSimulatorFeatures

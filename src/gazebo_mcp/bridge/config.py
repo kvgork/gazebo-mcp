@@ -6,7 +6,6 @@ Manages backend selection (Classic vs Modern) via environment variables.
 
 import os
 from enum import Enum
-from typing import Optional
 
 
 class GazeboBackend(Enum):
@@ -24,7 +23,7 @@ class GazeboConfig:
 
     Environment Variables:
     - GAZEBO_BACKEND: 'classic', 'modern', 'auto', 'mock', or 'sim_interfaces' (default: modern)
-    - GAZEBO_WORLD_NAME: Default world name for Modern (default: 'default')
+    - GAZEBO_WORLD_NAME: Default world name for Modern (default: 'empty')
     - GAZEBO_TIMEOUT: Service call timeout in seconds (default: 5.0)
     - GAZEBO_SIM_INTERFACES_NS: REP-2018 service namespace for the sim_interfaces
       backend (default: '/gz_server' — the ros_gz_sim gzserver component)
@@ -35,13 +34,13 @@ class GazeboConfig:
 
     def __init__(
         self,
-        backend: Optional[GazeboBackend] = None,
+        backend: GazeboBackend | None = None,
         world_name: str = "default",
         timeout: float = 5.0,
         own_world: bool = False,
         step_size: float = 0.001,
         rtf: float = 1.0,
-        model_manifest: Optional[str] = None,
+        model_manifest: str | None = None,
         *,
         max_force_n: float = 1000.0,
         max_torque_nm: float = 500.0,
@@ -83,11 +82,11 @@ class GazeboConfig:
             backend_str = os.getenv('GAZEBO_BACKEND', 'modern').lower()
             try:
                 backend = GazeboBackend(backend_str)
-            except ValueError:
+            except ValueError as err:
                 raise ValueError(
                     f"Invalid GAZEBO_BACKEND: {backend_str}. "
                     f"Must be 'classic', 'modern', 'auto', 'mock', or 'sim_interfaces'"
-                )
+                ) from err
 
         self.backend = backend
         self.world_name = world_name
@@ -165,28 +164,28 @@ class GazeboConfig:
             raw = os.getenv(name, default)
             try:
                 return float(raw)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError) as err:
                 raise ValueError(
                     f"{name} must be a number, got {raw!r}. "
                     f"Unset it to use the default ({default})."
-                )
+                ) from err
 
         def _env_int(name: str, default: str) -> int:
             raw = os.getenv(name, default)
             try:
                 return int(raw)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError) as err:
                 raise ValueError(
                     f"{name} must be an integer, got {raw!r}. "
                     f"Unset it to use the default ({default})."
-                )
+                ) from err
 
         def _env_bool(name: str, default: str) -> bool:
             return os.getenv(name, default).lower() in ('1', 'true', 'yes')
 
         return GazeboConfig(
             backend=None,  # Read from GAZEBO_BACKEND
-            world_name=os.getenv('GAZEBO_WORLD_NAME', 'default'),
+            world_name=os.getenv('GAZEBO_WORLD_NAME', 'empty'),
             timeout=_env_float('GAZEBO_TIMEOUT', '5.0'),
             own_world=os.getenv('GAZEBO_OWN_WORLD', '0').lower() in ('1', 'true', 'yes'),
             step_size=_env_float('GAZEBO_STEP_SIZE', '0.001'),

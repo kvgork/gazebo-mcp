@@ -12,20 +12,17 @@ instance they return deterministic, useful results.
 """
 
 import os
-from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
+from typing import Any
 
+from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.tools._honesty import mock_only
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboMCPError
+from gazebo_mcp.utils.logger import get_logger
 from gazebo_mcp.utils.validators import (
     validate_entity_name,
-    validate_positive,
-    validate_non_negative,
-    validate_response_format,
-    validate_position,
 )
-from gazebo_mcp.utils.logger import get_logger
-from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
 
 __all__ = [
     "fuse_sensor_data",
@@ -41,8 +38,8 @@ __all__ = [
 _logger = get_logger("advanced_sensor_tools")
 
 # Module-level state dicts:
-_calibrations: Dict[str, dict] = {}
-_sensor_recordings: Dict[str, dict] = {}
+_calibrations: dict[str, dict] = {}
+_sensor_recordings: dict[str, dict] = {}
 
 # Valid enum sets:
 _VALID_FUSION_TYPES = {"lidar_camera", "multi_lidar", "imu_gps", "camera_depth"}
@@ -74,8 +71,8 @@ def _coerce_response_format(response_format: str) -> str:
 def _deprecated(name: str, replacement: str) -> OperationResult:
     """Build the structured deprecation result for a flag-gated legacy tool.
 
-    Returned only when ``GAZEBO_LEGACY_TOOLS=0``; the default (flag ON) keeps the
-    real tool body running so existing tests stay green.
+    Returned only when ``GAZEBO_LEGACY_TOOLS=0`` is set explicitly; otherwise the
+    real tool body runs.
     """
     return OperationResult(
         success=False,
@@ -85,14 +82,14 @@ def _deprecated(name: str, replacement: str) -> OperationResult:
     )
 
 
-def _deprecation_guard(name: str, replacement: str) -> Optional[OperationResult]:
-    """Emit the visible deprecation warning, and hard-stop only if flag is OFF.
+def _deprecation_guard(name: str, replacement: str) -> OperationResult | None:
+    """Emit the visible deprecation warning, and hard-stop only on an explicit ``0``.
 
     The ``_logger.warning`` fires at call time REGARDLESS of the
-    ``GAZEBO_LEGACY_TOOLS`` flag, so the deprecation is visible even on the
-    default (flag ON) path where the real body still runs. Returns the
-    ``DEPRECATED_TOOL`` result ONLY when ``GAZEBO_LEGACY_TOOLS=0`` (hard-stub),
-    else ``None`` (caller proceeds to run its real body unchanged).
+    ``GAZEBO_LEGACY_TOOLS`` value. Returns the ``DEPRECATED_TOOL`` result ONLY
+    when ``GAZEBO_LEGACY_TOOLS=0`` (hard-stub), else ``None`` (caller runs its
+    real body). The MCP server registers these tools only with
+    ``GAZEBO_LEGACY_TOOLS=1``, so the hard-stop only affects direct Python calls.
     """
     _logger.warning(f"{name} is deprecated; use {replacement}")
     if os.getenv("GAZEBO_LEGACY_TOOLS", "1") == "0":
@@ -100,6 +97,7 @@ def _deprecation_guard(name: str, replacement: str) -> Optional[OperationResult]
     return None
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def fuse_sensor_data(
     fusion_type: str,
     sensors: list,
@@ -172,7 +170,7 @@ def fuse_sensor_data(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Sensor fusion requested (real mode)", fusion_type=fusion_type)
             except Exception:
                 _logger.warning("Real fusion path unavailable, falling back to mock", fusion_type=fusion_type)
@@ -213,6 +211,7 @@ def fuse_sensor_data(
         )
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def visualize_sensor_data(
     sensor: str,
     visualization_type: str,
@@ -262,7 +261,7 @@ def visualize_sensor_data(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Sensor visualization requested (real mode)", sensor=sensor)
             except Exception:
                 _logger.warning("Real visualization path unavailable, falling back to mock", sensor=sensor)
@@ -304,6 +303,7 @@ def visualize_sensor_data(
         )
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def process_sensor_data(
     sensor: str,
     processing: str,
@@ -359,7 +359,7 @@ def process_sensor_data(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Sensor processing requested (real mode)", sensor=sensor, processing=processing)
             except Exception:
                 _logger.warning("Real processing path unavailable, falling back to mock", sensor=sensor)
@@ -396,6 +396,7 @@ def process_sensor_data(
         )
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def calibrate_sensor(
     sensor: str,
     calibration_type: str,
@@ -449,7 +450,7 @@ def calibrate_sensor(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Sensor calibration requested (real mode)", sensor=sensor, calibration_type=calibration_type)
             except Exception:
                 _logger.warning("Real calibration path unavailable, falling back to mock", sensor=sensor)
@@ -494,6 +495,7 @@ def calibrate_sensor(
         )
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def monitor_sensor_health(
     sensor: str = None,
     response_format: str = "concise",
@@ -536,8 +538,8 @@ def monitor_sensor_health(
         }
         default_profile = {"data_rate_hz": 20.0, "latency_ms": 15.0, "dropout_detected": False, "quality_score": 0.9}
 
-        sensors_out: List[Dict[str, Any]] = []
-        alerts: List[str] = []
+        sensors_out: list[dict[str, Any]] = []
+        alerts: list[str] = []
         for name in names:
             profile = health_profiles.get(name, default_profile)
             entry = {
@@ -555,7 +557,7 @@ def monitor_sensor_health(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Sensor health monitoring requested (real mode)")
             except Exception:
                 _logger.warning("Real health monitoring path unavailable, falling back to mock")
@@ -591,6 +593,7 @@ def monitor_sensor_health(
         )
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def record_sensor_stream(
     sensors: list,
     output_path: str,
@@ -661,7 +664,7 @@ def record_sensor_stream(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Sensor stream recording requested (real mode)", recording_id=recording_id)
             except Exception:
                 _logger.warning("Real recording path unavailable, falling back to mock", recording_id=recording_id)
@@ -700,6 +703,7 @@ def record_sensor_stream(
         )
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def detect_objects_in_view(
     camera: str,
     model: str = "default",
@@ -749,7 +753,7 @@ def detect_objects_in_view(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Object detection requested (real mode)", camera=camera, model=model)
             except Exception:
                 _logger.warning("Real detection path unavailable, falling back to mock", camera=camera)
@@ -787,6 +791,7 @@ def detect_objects_in_view(
         )
 
 
+@mock_only("no sensor data is read or processed; the result is invented")
 def segment_camera_image(
     camera: str,
     mode: str = "semantic",
@@ -842,7 +847,7 @@ def segment_camera_image(
 
         if use_real_gazebo():
             try:
-                bridge = get_bridge()
+                get_bridge()
                 _logger.info("Image segmentation requested (real mode)", camera=camera, mode=mode)
             except Exception:
                 _logger.warning("Real segmentation path unavailable, falling back to mock", camera=camera)

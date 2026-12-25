@@ -17,35 +17,36 @@ Supported sensor types:
 """
 
 import os
-from typing import Dict, Any, List, Optional
 from datetime import datetime
+from typing import Any
 
+from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.tools._honesty import label_on_mock, mock_only, unavailable
 from gazebo_mcp.utils import OperationResult, TokenEstimates
 from gazebo_mcp.utils.exceptions import (
     GazeboMCPError,
-    ROS2NotConnectedError,
     SensorNotFoundError,
 )
+from gazebo_mcp.utils.logger import get_logger
 from gazebo_mcp.utils.validators import (
     validate_entity_name,
+    validate_response_format,
     validate_sensor_type,
     validate_timeout,
-    validate_response_format,
 )
-from gazebo_mcp.utils.logger import get_logger
-from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
 
 __all__ = ["list_sensors", "get_sensor_data", "subscribe_sensor_stream"]
 
 _logger = get_logger("sensor_tools")
 
 # Sensor data cache for streaming:
-_sensor_data_cache: Dict[str, Any] = {}
+_sensor_data_cache: dict[str, Any] = {}
 
 
+@mock_only("the sensor list is invented; use sensor_list")
 def list_sensors(
-    model_name: Optional[str] = None,
-    sensor_type: Optional[str] = None,
+    model_name: str | None = None,
+    sensor_type: str | None = None,
     response_format: str = "filtered",
 ) -> OperationResult:
     """
@@ -85,7 +86,7 @@ def list_sensors(
 
         # Get sensors from real Gazebo or mock data:
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             # Real sensor discovery via /world/<name>/scene/info not yet implemented
             # Uses mock data as placeholder:
             all_sensors = _get_mock_sensors()
@@ -104,8 +105,8 @@ def list_sensors(
 
         # Response format handling:
         if response_format == "summary":
-            types = list(set(s.get("type", "unknown") for s in all_sensors))
-            models = list(set(s.get("model", "unknown") for s in all_sensors))
+            types = list({s.get("type", "unknown") for s in all_sensors})
+            models = list({s.get("model", "unknown") for s in all_sensors})
 
             return OperationResult(
                 success=True,
@@ -178,6 +179,7 @@ def list_sensors(
         )
 
 
+@mock_only("sensor readings are invented; use sensor_snapshot")
 def get_sensor_data(
     sensor_name: str, timeout: float = 5.0, response_format: str = "concise"
 ) -> OperationResult:
@@ -207,7 +209,7 @@ def get_sensor_data(
 
         # Get sensor data:
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
 
             # Check if sensor exists in cache:
             if sensor_name in _sensor_data_cache:
@@ -263,6 +265,7 @@ def get_sensor_data(
         )
 
 
+@label_on_mock
 def subscribe_sensor_stream(
     sensor_name: str, topic_name: str, message_type: str = "auto"
 ) -> OperationResult:
@@ -287,12 +290,14 @@ def subscribe_sensor_stream(
     Deprecated:
         This is the fake streamer superseded by the one-shot ``sensor_snapshot``
         tool (and P3 resources). A deprecation warning is emitted at call time
-        REGARDLESS of the ``GAZEBO_LEGACY_TOOLS`` flag; with the flag set to
-        ``"0"`` the call hard-stops with ``error_code="DEPRECATED_TOOL"``,
-        otherwise (default) it runs its real body unchanged.
+        whatever ``GAZEBO_LEGACY_TOOLS`` is. The MCP server registers this tool
+        only with ``GAZEBO_LEGACY_TOOLS=1``. A direct Python call with the
+        variable set to ``"0"`` hard-stops with ``error_code="DEPRECATED_TOOL"``;
+        unset or any other value runs the real body.
     """
     # Visible deprecation (warning fires regardless of flag); hard-stop only
-    # when GAZEBO_LEGACY_TOOLS=0 so default behaviour stays unchanged for tests.
+    # on an explicit GAZEBO_LEGACY_TOOLS=0 (reachable only by direct Python calls:
+    # the server registers legacy tools with GAZEBO_LEGACY_TOOLS=1).
     _logger.warning("subscribe_sensor_stream is deprecated; use sensor_snapshot")
     if os.getenv("GAZEBO_LEGACY_TOOLS", "1") == "0":
         return OperationResult(
@@ -322,7 +327,7 @@ def subscribe_sensor_stream(
                 _logger.debug(f"Cached data for {sensor_name}")
 
             # Subscribe:
-            subscription = bridge.subscribe_to_topic(
+            bridge.subscribe_to_topic(
                 topic_name=topic_name, msg_type=msg_type, callback=sensor_callback
             )
 
@@ -335,11 +340,17 @@ def subscribe_sensor_stream(
                     "topic": topic_name,
                     "message_type": message_type,
                     "subscribed": True,
-                    "note": f"Data will be cached in memory and available via get_sensor_data('{sensor_name}')",
+                    "note": (
+                        "Messages are cached in server memory, but no tool returns that cache on a "
+                        "real backend; read the sensor with sensor_snapshot"
+                    ),
                 },
             )
         else:
-            _logger.warning(f"Cannot subscribe - Gazebo not available")
+            r = unavailable("subscribe_sensor_stream")
+            if r is not None:
+                return r
+            _logger.warning("Cannot subscribe - Gazebo not available")
             return OperationResult(
                 success=True,
                 data={
@@ -369,7 +380,7 @@ def subscribe_sensor_stream(
 # Helper functions:
 
 
-def _summarize_sensor_data(data: Dict[str, Any]) -> str:
+def _summarize_sensor_data(data: dict[str, Any]) -> str:
     """Create a concise summary of sensor data."""
     sensor_type = data.get("type", "unknown")
 
@@ -438,12 +449,13 @@ def _get_message_type_class(message_type: str):
     return getattr(msg_module, msg_name)
 
 
-def _message_to_dict(msg, sensor_name: str) -> Dict[str, Any]:
+def _message_to_dict(msg, sensor_name: str) -> dict[str, Any]:
     """Convert ROS2 message to dictionary."""
     # This is a simplified conversion - real implementation would be more comprehensive
     try:
-        from gazebo_mcp.utils.converters import ros_msg_to_json
         import json
+
+        from gazebo_mcp.utils.converters import ros_msg_to_json
 
         json_str = ros_msg_to_json(msg)
         data = json.loads(json_str)
@@ -451,7 +463,7 @@ def _message_to_dict(msg, sensor_name: str) -> Dict[str, Any]:
         data["timestamp"] = datetime.utcnow().isoformat() + "Z"
         return data
     except Exception as e:
-        _logger.error(f"Failed to convert message to dict", error=str(e))
+        _logger.error("Failed to convert message to dict", error=str(e))
         return {
             "sensor_name": sensor_name,
             "timestamp": datetime.utcnow().isoformat() + "Z",
@@ -459,7 +471,7 @@ def _message_to_dict(msg, sensor_name: str) -> Dict[str, Any]:
         }
 
 
-def _get_mock_sensors() -> List[Dict[str, Any]]:
+def _get_mock_sensors() -> list[dict[str, Any]]:
     """
     Get mock sensors for fallback when Gazebo is not available.
     """
@@ -509,7 +521,7 @@ def _get_mock_sensors() -> List[Dict[str, Any]]:
     ]
 
 
-def _get_mock_sensor_data(sensor_name: str) -> Optional[Dict[str, Any]]:
+def _get_mock_sensor_data(sensor_name: str) -> dict[str, Any] | None:
     """Get mock sensor data for testing."""
     sensors = _get_mock_sensors()
 

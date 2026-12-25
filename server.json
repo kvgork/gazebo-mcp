@@ -1,0 +1,60 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.kvgork/gazebo-mcp",
+  "title": "Gazebo MCP",
+  "description": "Control Gazebo over ROS2: run worlds, step physics, drive models, read cameras and contacts.",
+  "version": "0.4.0",
+  "websiteUrl": "https://github.com/kvgork/gazebo-mcp",
+  "repository": {
+    "url": "https://github.com/kvgork/gazebo-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "gazebo-mcp",
+      "version": "0.4.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "GAZEBO_BACKEND",
+          "description": "Gazebo generation to talk to: 'modern' (Fortress/Garden/Harmonic, default), 'classic' (deprecated), 'sim_interfaces' (REP-2018), or 'mock' for a simulator-free in-process backend.",
+          "default": "modern",
+          "isRequired": false
+        },
+        {
+          "name": "GAZEBO_WORLD_NAME",
+          "description": "Name of the Gazebo world to operate on.",
+          "default": "empty",
+          "isRequired": false
+        },
+        {
+          "name": "GAZEBO_STRICT_BACKEND",
+          "description": "No effect since 0.4.0, kept for compatibility.",
+          "default": "0",
+          "isRequired": false
+        },
+        {
+          "name": "GAZEBO_LEGACY_TOOLS",
+          "description": "Set to 1 to also register the legacy gazebo_* tools.",
+          "default": "0",
+          "isRequired": false
+        },
+        {
+          "name": "GAZEBO_MCP_ALLOW_LIFECYCLE",
+          "description": "Set to 1 to register the world lifecycle tools over HTTP (always on over stdio).",
+          "default": "0",
+          "isRequired": false
+        },
+        {
+          "name": "GAZEBO_MCP_PIXI_ENV",
+          "description": "Pixi environment used by run_mcp.sh; 'sim' brings the gz CLI, 'default' has no gz (use it with GAZEBO_BACKEND=mock).",
+          "default": "sim",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}

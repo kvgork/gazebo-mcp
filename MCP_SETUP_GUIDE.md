@@ -2,13 +2,22 @@
 
 This guide will help you set up the Gazebo MCP server to work with Claude Code.
 
-## ✅ What's Already Done
+## Launcher
 
-- [x] MCP configuration file created (`.mcp.json` in project root)
-- [x] Python dependencies installed
-- [x] Demo tests passing (14/14 tests)
+`run_mcp.sh` runs the server in this repository's pixi `sim` environment, which
+contains ROS2 Jazzy and Gazebo. With pixi installed you need nothing from the
+prerequisites below. Install the environment once, before your client starts the
+server:
 
-## 📋 Prerequisites to Install
+```bash
+pixi install -e sim
+```
+
+Set `GAZEBO_MCP_PIXI_ENV` to use another environment. The default environment has
+no `gz` command, so the modern backend cannot step, read or start worlds there.
+Without pixi, the launcher sources a system ROS2 and uses the installed package.
+
+## 📋 Prerequisites without pixi
 
 ### 1. Install ROS2 Humble
 
@@ -52,11 +61,27 @@ source ~/.bashrc
 
 ## 🚀 Using the MCP Server with Claude Code
 
-### Step 1: Verify MCP Server is Detected
+### Step 1: Register the MCP Server
 
-Since we're in the project directory where `.mcp.json` exists, Claude Code should automatically detect the Gazebo MCP server.
+The `.mcp.json` in the repository root is the **plugin** manifest: its command is
+`${CLAUDE_PLUGIN_ROOT}/run_mcp.sh`, and that variable is only set when Claude Code
+loads this repo as a plugin. Do **not** rely on project-scope auto-detection of
+that file — outside the plugin path the variable is undefined.
 
-You can check with:
+Register it explicitly instead, with an absolute path:
+
+```bash
+claude mcp add gazebo -- /absolute/path/to/gazebo-mcp/run_mcp.sh
+```
+
+Or install it as a plugin, in which case no manual registration is needed:
+
+```
+/plugin marketplace add kvgork/gazebo-mcp
+/plugin install gazebo-mcp@gazebo-mcp
+```
+
+Either way, confirm it is registered:
 
 ```bash
 # List all MCP servers
@@ -75,7 +100,7 @@ This will show you the status of all MCP servers, including the Gazebo server.
 
 ### Step 3: Start Using Gazebo Tools
 
-Once ROS2 is installed and a Gazebo simulation is running, you can use the MCP tools through Claude Code:
+With a world started (`world_start`) or your own Gazebo running, you can use the tools through Claude Code:
 
 **Example queries you can ask me:**
 
@@ -87,66 +112,64 @@ Once ROS2 is installed and a Gazebo simulation is running, you can use the MCP t
 
 ## 🛠️ Available MCP Tools
 
-Once the server is running, you'll have access to 18+ tools:
+30 lean tools by default (25 over HTTP): `world_*`, `scene_*`, `sensor_*`,
+`param_*` and `actuate_*`. The 69 legacy `gazebo_*` tools need
+`GAZEBO_LEGACY_TOOLS=1`; 46 of them return `NOT_IMPLEMENTED` on a real backend.
+See the [README](README.md#available-mcp-tools).
 
-### Model Management (5 tools)
-- `gazebo_list_models` - List all models in simulation
-- `gazebo_spawn_model` - Spawn a new model
-- `gazebo_delete_model` - Remove a model
-- `gazebo_get_model_state` - Get model pose/velocity
-- `gazebo_set_model_state` - Update model state
+## ⚙️ Environment Variables
 
-### Sensor Tools (3 tools)
-- `gazebo_list_sensors` - List all sensors
-- `gazebo_get_sensor_data` - Get sensor readings
-- `gazebo_subscribe_sensor_stream` - Subscribe to sensor topic
+| Variable | Effect |
+|----------|--------|
+| `GAZEBO_BACKEND` | `modern` (default), `classic`, `sim_interfaces`, `auto` or `mock`. `auto` never picks mock |
+| `GAZEBO_WORLD_NAME` | World used when a tool gets none and the server started none (default `empty`) |
+| `GAZEBO_LEGACY_TOOLS` | `1` registers the 69 legacy tools |
+| `GAZEBO_SIM_TOOLS` | `1` registers the 5 `sim_*` shims |
+| `GAZEBO_MCP_ALLOW_LIFECYCLE` | `1` registers `world_start`, `world_stop`, `world_save`, `world_validate`, `world_replay` over HTTP |
+| `GAZEBO_MCP_ALLOWED_HOSTS` | Extra `Host` header values accepted over HTTP, comma separated |
+| `GAZEBO_MCP_PIXI_ENV` | pixi environment used by `run_mcp.sh` (default `sim`) |
+| `GZ_PARTITION` | Recommended: set a unique value so the server only sees its own simulators |
+| `GAZEBO_STRICT_BACKEND` | No effect; kept for compatibility |
 
-### World Tools (4 tools)
-- `gazebo_load_world` - Load world file
-- `gazebo_save_world` - Save current world
-- `gazebo_get_world_properties` - Query world settings
-- `gazebo_set_world_property` - Update world properties
+HTTP (`--http`) has no login; keep it on `127.0.0.1`.
 
-### Simulation Control (6 tools)
-- `gazebo_pause_simulation` - Pause physics
-- `gazebo_unpause_simulation` - Resume physics
-- `gazebo_reset_simulation` - Reset to initial state
-- `gazebo_set_simulation_speed` - Change speed multiplier
-- `gazebo_get_simulation_time` - Get simulation time
-- `gazebo_get_simulation_status` - Complete status check
+## 📥 Global installer
+
+`./install_mcp_global.sh` registers the server with the modern backend, also when
+ROS2 is missing; the simulator tools then return errors. Pass `--mock` to register
+the mock backend instead.
 
 ## 🧪 Testing the Setup
 
 ### Option 1: Test with Mock Mode (No Gazebo Required)
 
-The MCP server can run in mock mode for testing without a Gazebo simulation:
-
 ```bash
-cd <path_to_gazebo_mcp_package>
-source /opt/ros/humble/setup.bash
-python3.10 -m gz_mcp_server.server.server
+GAZEBO_BACKEND=mock pixi run serve
 ```
 
-It will return mock data but verify the server works.
+It returns made-up data but verifies that the server works.
 
 ### Option 2: Test with Actual Gazebo
 
+Ask for `world_start` with the path of a world file. The server starts Gazebo and
+the bridge for spawning, moving and removing models.
+
+To use a Gazebo you start yourself, give it and the server the same `GZ_PARTITION`
+and set `GAZEBO_WORLD_NAME` to the world's name:
+
 **Terminal 1: Start Gazebo**
 ```bash
-gz sim /usr/share/gz/gz-sim8/worlds/empty.sdf
+gz sim -s -r /usr/share/gz/gz-sim8/worlds/empty.sdf
 ```
 
 **Terminal 2: Start ROS Bridge**
 ```bash
 source /opt/ros/humble/setup.bash
 ros2 run ros_gz_bridge parameter_bridge \
-  "/world/empty/control@ros_gz_interfaces/srv/ControlWorld" \
   "/world/empty/create@ros_gz_interfaces/srv/SpawnEntity" \
   "/world/empty/remove@ros_gz_interfaces/srv/DeleteEntity" \
   "/world/empty/set_pose@ros_gz_interfaces/srv/SetEntityPose"
 ```
-
-**Then use Claude Code**: The MCP server will automatically connect to the running simulation.
 
 ## 🐛 Troubleshooting
 
@@ -176,12 +199,8 @@ Make sure to restart Claude Code from a terminal that has ROS2 sourced.
 
 ### Gazebo Not Available
 
-The MCP server will work in "mock mode" without Gazebo, returning simulated data. This is useful for:
-- Testing the MCP integration
-- Development without simulation
-- Learning the API
-
-To use real Gazebo, start it as shown in the testing section above.
+Tools return `GAZEBO_NOT_RUNNING`. Start a world with `world_start` or start
+Gazebo yourself. Mock data is served only with `GAZEBO_BACKEND=mock`.
 
 ## 📚 Additional Resources
 
@@ -197,9 +216,9 @@ To use real Gazebo, start it as shown in the testing section above.
 - [ ] Source ROS2 in `~/.bashrc`
 - [ ] Restart Claude Code
 - [ ] Type `/mcp` in Claude Code to verify
-- [ ] Start Gazebo simulation (optional, for real testing)
+- [ ] Start a world (`world_start`) or your own Gazebo
 - [ ] Ask me to list models or spawn objects!
 
 ## 🎉 You're Ready!
 
-Once ROS2 is installed and Claude Code is restarted, you'll be able to control Gazebo simulations through natural language! Just ask me to perform any Gazebo operation and I'll use the MCP tools automatically.
+After restarting Claude Code, you can control Gazebo simulations through natural language! Just ask me to perform any Gazebo operation and I'll use the MCP tools automatically.

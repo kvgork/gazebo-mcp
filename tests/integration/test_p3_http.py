@@ -50,31 +50,22 @@ transport for BOTH the lean and the legacy surfaces:
 """
 
 import json
-import socket
-import sys
 import threading
 import time
-from pathlib import Path
 
 import anyio
+import mcp.types as types
 import pytest
+import uvicorn
+from mcp.client.session import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
 
-# Repo root + src on path so both the top-level gz_mcp_server package and the
-# gazebo_mcp package (under src/) resolve.
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
+from gazebo_mcp.server.app import build_app
 
-import uvicorn  # noqa: E402
-import mcp.types as types  # noqa: E402
-from mcp.client.session import ClientSession  # noqa: E402
-from mcp.client.streamable_http import streamablehttp_client  # noqa: E402
-
-from gz_mcp_server.server.app import build_app  # noqa: E402
-
-# Unified tool count with the default flag (GAZEBO_LEGACY_TOOLS unset/"1"):
-# 19 lean + 69 legacy = 88. (Flag "0" → 80; not exercised here.)
-EXPECTED_TOOL_COUNT = 88
+# Default HTTP surface: the 30 lean tools minus the 5 lifecycle tools.
+EXPECTED_TOOL_COUNT = 25
+# Plus the 69 legacy tools with GAZEBO_LEGACY_TOOLS=1.
+EXPECTED_LEGACY_TOOL_COUNT = 94
 
 SDF = "<sdf version='1.7'><model name='m'><link name='l'/></model></sdf>"
 
@@ -154,7 +145,7 @@ def test_p3_http_lean_tool_isolation():
     the ``_with_session_bridge`` / ``ContextVar`` wiring in the real tool handlers
     is what makes this pass.
     """
-    mcp = build_app()
+    mcp = build_app("http")
 
     def _models(call_result) -> list:
         return json.loads(call_result.content[0].text)["data"]["models"]
@@ -194,7 +185,7 @@ def test_p3_http_lean_tool_isolation():
     anyio.run(_run)
 
 
-def test_p3_http_legacy_tool_isolation():
+def test_p3_http_legacy_tool_isolation(monkeypatch):
     """REAL legacy tools are per-session over HTTP (P3 blocker, the legacy half).
 
     Session A calls the mounted legacy ``gazebo_spawn_model(model_name='boxA',
@@ -203,7 +194,8 @@ def test_p3_http_legacy_tool_isolation():
     legacy closures bind the per-session bridge and that ``asyncio.to_thread``
     propagates the ``ContextVar`` into the sync handler's ``get_bridge()``.
     """
-    mcp = build_app()
+    monkeypatch.setenv("GAZEBO_LEGACY_TOOLS", "1")
+    mcp = build_app("http")
 
     def _model_names(call_result) -> list:
         data = json.loads(call_result.content[0].text)["data"]
@@ -257,7 +249,7 @@ def test_p3_http_resource_subscribe_updated_bare_then_read():
        NO data (the honest notify-then-poll contract).
     3. A follow-up ``resources/read`` returns the (now cached) imu sample.
     """
-    mcp = build_app()
+    mcp = build_app("http")
     updates: list = []
 
     async def message_handler(message):
@@ -301,8 +293,8 @@ def test_p3_http_resource_subscribe_updated_bare_then_read():
 
 
 def test_p3_http_unified_tool_count():
-    """``tools/list`` over HTTP shows the unified 88 (19 lean + 69 legacy) tools."""
-    mcp = build_app()
+    """``tools/list`` over HTTP shows the 25 default tools."""
+    mcp = build_app("http")
 
     async def _run():
         with _UvicornServer(mcp.streamable_http_app()) as srv:
@@ -311,12 +303,29 @@ def test_p3_http_unified_tool_count():
                     await client.initialize()
                     tools = await client.list_tools()
                     assert len(tools.tools) == EXPECTED_TOOL_COUNT, (
-                        f"expected {EXPECTED_TOOL_COUNT} unified tools, "
+                        f"expected {EXPECTED_TOOL_COUNT} tools, "
                         f"got {len(tools.tools)}"
                     )
                     names = {t.name for t in tools.tools}
-                    # Spot-check: lean + a sampled legacy tool both present.
+                    # Spot-check two lean tools.
                     assert "scene_spawn" in names
                     assert "world_step" in names
+
+    anyio.run(_run)
+
+
+def test_p3_http_legacy_restored_tool_count(monkeypatch):
+    """``GAZEBO_LEGACY_TOOLS=1`` adds the 69 legacy tools over HTTP too."""
+    monkeypatch.setenv("GAZEBO_LEGACY_TOOLS", "1")
+    mcp = build_app("http")
+
+    async def _run():
+        with _UvicornServer(mcp.streamable_http_app()) as srv:
+            async with streamablehttp_client(srv.url) as (r, w, _):
+                async with ClientSession(r, w) as client:
+                    await client.initialize()
+                    names = {t.name for t in (await client.list_tools()).tools}
+                    assert len(names) == EXPECTED_LEGACY_TOOL_COUNT, len(names)
+                    assert "gazebo_list_models" in names
 
     anyio.run(_run)

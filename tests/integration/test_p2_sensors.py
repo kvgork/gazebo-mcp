@@ -28,21 +28,12 @@ back to JSON parsing for the error path.
 """
 
 import json
-import sys
-from pathlib import Path
 
 import anyio
 import pytest
-
-# Repo root + src on path so both the top-level gz_mcp_server package and the
-# gazebo_mcp package (under src/) resolve.
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
 from mcp.shared.memory import create_connected_server_and_client_session as client_session
 
-from gz_mcp_server.server.app import build_app
+from gazebo_mcp.server.app import LEAN_TOOL_NAMES, build_app
 
 
 @pytest.fixture(autouse=True)
@@ -217,12 +208,9 @@ def test_p2_sensor_camera_image_too_large_rejected():
 
 
 def test_p2_six_sensor_tools_listed_among_lean():
-    """tools/list exposes all six P2 tools among the 19 lean tools.
+    """tools/list exposes the six P2 tools and the 13 other P0-P2 tools.
 
-    P3 unified the 69 curated legacy tools onto this same FastMCP app, so the
-    total advertised count is now lean + legacy (~88), not 19. This test pins the
-    lean-surface contract: the 19 lean tools (including the six P2 tools) are all
-    present, and the legacy unification has added more tools on top.
+    The default surface is exactly the lean tools; legacy tools are opt-in.
     """
 
     async def _run():
@@ -257,7 +245,6 @@ def test_p2_six_sensor_tools_listed_among_lean():
             assert p2_tools <= names, f"missing P2 tools: {p2_tools - names}"
             assert lean_tools <= names, f"missing lean tools: {lean_tools - names}"
             assert len(lean_tools) == 19, sorted(lean_tools)
-            # P3 unification mounts the legacy tools on top of the 19 lean tools.
-            assert len(names) > 19, sorted(names)
+            assert names == set(LEAN_TOOL_NAMES), sorted(names)
 
     anyio.run(_run)

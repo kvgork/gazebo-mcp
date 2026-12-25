@@ -11,17 +11,19 @@ end-to-end "spawn cube → query pose → step → remove" acceptance against a 
 All behaviour is deterministic (no RNG, no wall-clock).
 """
 
+import copy
 import struct
 import zlib
-from typing import Optional, List, Dict, Any
+from typing import Any
+from xml.sax.saxutils import escape, quoteattr
 
 from gazebo_mcp.bridge.gazebo_interface import (
-    GazeboInterface,
     EntityPose,
     EntityTwist,
+    GazeboInterface,
     WorldInfo,
 )
-from gazebo_mcp.utils.exceptions import ModelNotFoundError
+from gazebo_mcp.utils.exceptions import ModelNotFoundError, WorldPausedError
 from gazebo_mcp.utils.logger import get_logger
 
 _logger = get_logger("mock_adapter")
@@ -40,7 +42,7 @@ MAX_IMAGE_DIM = 4096
 # _get_mock_sensors() content (sensor_tools.py). ``list_sensors`` DERIVES each
 # descriptor's "health" from its "active" flag at read time (see below) so the
 # status is honest rather than a hardcoded constant.
-_MOCK_SENSORS: List[Dict[str, Any]] = [
+_MOCK_SENSORS: list[dict[str, Any]] = [
     {
         "name": "lidar_front",
         "type": "lidar",
@@ -125,23 +127,31 @@ def _solid_png(width: int, height: int, rgb: tuple = (64, 128, 192)) -> bytes:
 # With _MOCK_MASS = 1.0 and F=(10,0,0), n=100, step_size=0.001 ⇒ Δx = 0.05.
 _MOCK_MASS = 1.0  # kg (constant for all entities in the mock backend)
 
+# Contacts treat every entity as an axis-aligned cube with this edge length.
+_CUBE_EDGE = 1.0
+_CONTACT_EPS = 1e-6
+_GROUND = "ground_plane"
+_APPROXIMATION = "unit-cube AABB"
+
 
 class _MockWorld:
     """In-memory state for a single world."""
 
     def __init__(self, name: str, step_size: float):
         self.name = name
-        self.entities: Dict[str, Dict[str, Any]] = {}
+        self.entities: dict[str, dict[str, Any]] = {}
+        # What a reset restores; filled by load_initial_entities().
+        self.initial_entities: dict[str, dict[str, Any]] = {}
         self.sim_time: float = 0.0
         self.paused: bool = False
         self.step_size: float = step_size
         self.rtf: float = 1.0
-        self.seed_value: Optional[int] = None
+        self.seed_value: int | None = None
         # P1 actuation state:
         #   wrenches[entity]      = {"force":[fx,fy,fz], "torque":[...], "persistent":bool}
         #   joint_targets[model][joint] = {"mode":str, "value":float}
-        self.wrenches: Dict[str, dict] = {}
-        self.joint_targets: Dict[str, Dict[str, dict]] = {}
+        self.wrenches: dict[str, dict] = {}
+        self.joint_targets: dict[str, dict[str, dict]] = {}
 
 
 class MockGazeboAdapter(GazeboInterface):
@@ -157,10 +167,10 @@ class MockGazeboAdapter(GazeboInterface):
         # node/timeout accepted for factory signature compatibility; unused.
         self._default_world = default_world
         self._step_size = step_size
-        self._worlds: Dict[str, _MockWorld] = {}
+        self._worlds: dict[str, _MockWorld] = {}
         # P2: deterministic in-memory parameter store, seeded with a few
         # well-known physics/gravity defaults. param_set mutates this dict.
-        self._params: Dict[str, Dict[str, Any]] = {
+        self._params: dict[str, dict[str, Any]] = {
             "physics.max_step_size": {"type": "double", "value": 0.001},
             "physics.real_time_factor": {"type": "double", "value": 1.0},
             "gravity.z": {"type": "double", "value": -9.81},
@@ -175,12 +185,36 @@ class MockGazeboAdapter(GazeboInterface):
         return self._worlds[world]
 
     @staticmethod
-    def _pose_to_dict(pose: EntityPose) -> Dict[str, Any]:
+    def _pose_to_dict(pose: EntityPose) -> dict[str, Any]:
         return {"position": list(pose.position), "orientation": list(pose.orientation)}
 
     @staticmethod
-    def _default_twist() -> Dict[str, Any]:
+    def _default_twist() -> dict[str, Any]:
         return {"linear": [0.0, 0.0, 0.0], "angular": [0.0, 0.0, 0.0]}
+
+    @staticmethod
+    def _iterations(w: _MockWorld) -> int:
+        return round(w.sim_time / w.step_size)
+
+    def load_initial_entities(self, world: str, entities: dict[str, dict]) -> None:
+        """Replace ``world``'s entities with ``entities`` (name -> pose dict).
+
+        A later reset restores exactly these.
+        """
+        w = self._world(world)
+        w.initial_entities = {
+            name: {
+                "name": name,
+                "pose": {
+                    "position": list(pose["position"]),
+                    "orientation": list(pose["orientation"]),
+                },
+                "twist": self._default_twist(),
+                "sdf_len": 0,
+            }
+            for name, pose in entities.items()
+        }
+        w.entities = copy.deepcopy(w.initial_entities)
 
     # -- entity lifecycle --
 
@@ -205,7 +239,7 @@ class MockGazeboAdapter(GazeboInterface):
         del w.entities[name]
         return True
 
-    async def get_entity_state(self, name: str, world: str = "default") -> Dict[str, Any]:
+    async def get_entity_state(self, name: str, world: str = "default") -> dict[str, Any]:
         w = self._world(world)
         if name not in w.entities:
             raise ModelNotFoundError(name)
@@ -217,7 +251,7 @@ class MockGazeboAdapter(GazeboInterface):
         self,
         name: str,
         pose: EntityPose,
-        twist: Optional[EntityTwist] = None,
+        twist: EntityTwist | None = None,
         world: str = "default",
     ) -> bool:
         w = self._world(world)
@@ -231,8 +265,118 @@ class MockGazeboAdapter(GazeboInterface):
             }
         return True
 
-    async def list_entities(self, world: str = "default") -> List[str]:
+    async def list_entities(self, world: str = "default") -> list[str]:
         return list(self._world(world).entities.keys())
+
+    async def get_entity_states(self, world: str = "default") -> dict[str, dict]:
+        return {
+            name: {
+                "position": list(e["pose"]["position"]),
+                "orientation": list(e["pose"]["orientation"]),
+            }
+            for name, e in self._world(world).entities.items()
+        }
+
+    async def get_world_stats(self, world: str = "default") -> dict[str, Any]:
+        w = self._world(world)
+        return {
+            "sim_time": w.sim_time,
+            "real_time": None,
+            "iterations": self._iterations(w),
+            "paused": w.paused,
+            "rtf": w.rtf,
+            "step_size": w.step_size,
+        }
+
+    async def get_world_sdf(self, world: str = "default") -> str:
+        """SDF of the world: one static, shapeless model per entity."""
+        w = self._world(world)
+        lines = [
+            '<?xml version="1.0" ?>',
+            '<sdf version="1.9">',
+            f"  <world name={quoteattr(w.name)}>",
+        ]
+        for name, e in w.entities.items():
+            pose = " ".join(str(v) for v in e["pose"]["position"])
+            lines += [
+                f"    <model name={quoteattr(name)}>",
+                "      <static>true</static>",
+                f"      <pose>{escape(pose)} 0 0 0</pose>",
+                '      <link name="link"/>',
+                "    </model>",
+            ]
+        lines += ["  </world>", "</sdf>", ""]
+        return "\n".join(lines)
+
+    # -- contacts --
+
+    def _contacts(self, world: str, model: str | None = None) -> list[dict[str, Any]]:
+        """Unit-cube approximation of the contacts in ``world``."""
+        bodies = [
+            (name, e["pose"]["position"])
+            for name, e in self._world(world).entities.items()
+            if name != _GROUND
+        ]
+        pairs = []
+        for i, (name, pos) in enumerate(bodies):
+            if pos[2] <= _CUBE_EDGE / 2 + _CONTACT_EPS:
+                pairs.append(
+                    (name, _GROUND, [pos[0], pos[1], 0.0], [0.0, 0.0, 1.0],
+                     max(0.0, _CUBE_EDGE / 2 - pos[2]))
+                )
+            for other, other_pos in bodies[i + 1:]:
+                overlap = [_CUBE_EDGE - abs(pos[k] - other_pos[k]) for k in range(3)]
+                if min(overlap) <= 0.0:
+                    continue
+                axis = overlap.index(min(overlap))
+                normal = [0.0, 0.0, 0.0]
+                normal[axis] = 1.0 if pos[axis] >= other_pos[axis] else -1.0
+                middle = [(pos[k] + other_pos[k]) / 2 for k in range(3)]
+                pairs.append((name, other, middle, normal, overlap[axis]))
+
+        return [
+            {
+                "collision1": f"{a}::link::collision",
+                "collision2": f"{b}::link::collision",
+                "positions": [position],
+                "normals": [normal],
+                "depths": [depth],
+            }
+            for a, b, position, normal, depth in pairs
+            if model is None or model in (a, b)
+        ]
+
+    def _contact_info(self, world: str) -> dict[str, Any]:
+        return {
+            "contacts_sim_time": self._world(world).sim_time,
+            "topics_truncated": False,
+            "mock": True,
+            "approximation": _APPROXIMATION,
+        }
+
+    async def get_contacts(
+        self, model: str | None = None, world: str = "default"
+    ) -> dict[str, Any]:
+        w = self._world(world)
+        if w.paused:
+            raise WorldPausedError(suggestion="Use world_step_observe(include_contacts=true)")
+        return {
+            "contacts": self._contacts(world, model),
+            "topics": [],
+            "observed_at_iterations": self._iterations(w),
+            **self._contact_info(world),
+        }
+
+    async def step_with_contacts(
+        self, steps: int, world: str = "default"
+    ) -> dict[str, Any]:
+        result = await self.step(steps, world=world)
+        return {
+            "step": result,
+            "contacts": self._contacts(world),
+            "topics": ["mock"],
+            **self._contact_info(world),
+        }
 
     async def get_world_properties(self, world: str = "default") -> WorldInfo:
         w = self._world(world)
@@ -254,13 +398,15 @@ class MockGazeboAdapter(GazeboInterface):
         return True
 
     async def reset_simulation(self, world: str = "default") -> bool:
-        w = self._world(world)
-        w.entities.clear()
-        w.sim_time = 0.0
+        await self.reset_world(world)
+        self._world(world).sim_time = 0.0
         return True
 
     async def reset_world(self, world: str = "default") -> bool:
-        return await self.reset_simulation(world)
+        """Restore the loaded entities; spawned ones go. Time and pause are kept."""
+        w = self._world(world)
+        w.entities = copy.deepcopy(w.initial_entities)
+        return True
 
     def get_backend_name(self) -> str:
         return "mock"
@@ -269,8 +415,10 @@ class MockGazeboAdapter(GazeboInterface):
 
     async def step(
         self, steps: int = 1, world: str = "default", progress_cb=None
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Advance mock time and integrate recorded wrenches.
+
+        Like the real backend, the world is left paused.
 
         HONESTY NOTE — this is a KINEMATIC LINEAR-FORCE APPROXIMATION, not real
         rigid-body dynamics:
@@ -299,6 +447,7 @@ class MockGazeboAdapter(GazeboInterface):
         if steps < 1:
             raise ValueError("steps must be >= 1")
         w = self._world(world)
+        w.paused = True
         w.sim_time += steps * w.step_size
 
         # Wrench integration (P1): constant-mass kinematics under a constant force.
@@ -323,12 +472,21 @@ class MockGazeboAdapter(GazeboInterface):
             for k in range(1, ramp + 1):
                 await progress_cb(round(k * steps / ramp), steps)
 
-        return {"sim_time": w.sim_time, "steps": steps, "paused": w.paused}
+        return {
+            "sim_time": w.sim_time,
+            "steps": steps,
+            "paused": w.paused,
+            "iterations": self._iterations(w),
+        }
+
+    async def get_physics(self, world: str = "default") -> dict[str, Any]:
+        w = self._world(world)
+        return {"step_size": w.step_size, "rtf": w.rtf}
 
     async def set_physics(
         self,
-        step_size: Optional[float] = None,
-        rtf: Optional[float] = None,
+        step_size: float | None = None,
+        rtf: float | None = None,
         world: str = "default",
     ) -> bool:
         w = self._world(world)
@@ -375,6 +533,24 @@ class MockGazeboAdapter(GazeboInterface):
         }
         return True
 
+    async def apply_wrench(
+        self,
+        name: str,
+        force: tuple = (0.0, 0.0, 0.0),
+        torque: tuple = (0.0, 0.0, 0.0),
+        duration: float = 0.1,
+        world: str = "default",
+    ) -> bool:
+        """One-shot wrench, integrated by the next ``step`` (``duration`` ignored).
+
+        Returns False when ``name`` does not exist.
+        """
+        if name not in self._world(world).entities:
+            return False
+        return await self.apply_wrench_topic(
+            entity=name, force=force, torque=torque, duration=duration, world=world
+        )
+
     async def clear_wrench(self, entity: str, world: str = "default") -> bool:
         """Remove any recorded wrench for ``entity`` (idempotent)."""
         self._world(world).wrenches.pop(entity, None)
@@ -404,7 +580,7 @@ class MockGazeboAdapter(GazeboInterface):
         model: str,
         points: list,
         world: str = "default",
-        joint_names: Optional[List[str]] = None,
+        joint_names: list[str] | None = None,
     ) -> bool:
         """
         Record a joint trajectory. We store the LAST point dict deterministically
@@ -426,19 +602,19 @@ class MockGazeboAdapter(GazeboInterface):
 
     async def get_recorded_wrench(
         self, entity: str, world: str = "default"
-    ) -> Optional[dict]:
+    ) -> dict | None:
         """Return the recorded wrench dict for ``entity`` or None."""
         return self._world(world).wrenches.get(entity)
 
     async def get_joint_target(
         self, model: str, joint: str, world: str = "default"
-    ) -> Optional[dict]:
+    ) -> dict | None:
         """Return the recorded ``{"mode","value"}`` target for a joint or None."""
         return self._world(world).joint_targets.get(model, {}).get(joint)
 
     # -- sensors + parameters (P2) --
 
-    async def list_sensors(self, world: str = "default") -> List[Dict[str, Any]]:
+    async def list_sensors(self, world: str = "default") -> list[dict[str, Any]]:
         """Return deep copies of the 4 deterministic mock sensor descriptors.
 
         Each descriptor carries name/type/model/topic/frame_id/active/specs plus
@@ -451,8 +627,6 @@ class MockGazeboAdapter(GazeboInterface):
         ``monitor_sensor_health`` payload) are DEFERRED to the real backend and
         are not synthesised here.
         """
-        import copy
-
         sensors = []
         for s in _MOCK_SENSORS:
             d = copy.deepcopy(s)
@@ -460,7 +634,7 @@ class MockGazeboAdapter(GazeboInterface):
             sensors.append(d)
         return sensors
 
-    async def sensor_snapshot(self, topic: str, world: str = "default") -> Dict[str, Any]:
+    async def sensor_snapshot(self, topic: str, world: str = "default") -> dict[str, Any]:
         """Return the deterministic TYPED sample for the sensor at ``topic``.
 
         Shapes mirror the legacy ``_get_mock_sensor_data`` payloads but every
@@ -534,7 +708,8 @@ class MockGazeboAdapter(GazeboInterface):
         resolution: str = "640x480",
         quality: int = 60,
         world: str = "default",
-    ) -> Dict[str, Any]:
+        step: int = 0,
+    ) -> dict[str, Any]:
         """Return a deterministic solid-color PNG for the camera topic.
 
         Only ``/camera/image_raw`` is a valid camera topic in the mock. ``WxH``
@@ -542,7 +717,9 @@ class MockGazeboAdapter(GazeboInterface):
         ``MAX_IMAGE_DIM``. ``quality`` is accepted for parity but unused (PNG is
         lossless; ``quality`` is reserved for the real backend's JPEG path).
         Returns {"data": <png bytes>, "format": "png", "width", "height",
-        "synthetic": True, "backend": "mock"}.
+        "synthetic": True, "backend": "mock", "frame_sim_time",
+        "observed_at_iterations"}. ``step > 0``
+        advances the world that many steps first.
 
         HONESTY NOTE: the returned frame is a solid-color SYNTHETIC fill, NOT a
         real rendered scene — ``synthetic=True``/``backend="mock"`` mark it so a
@@ -579,6 +756,9 @@ class MockGazeboAdapter(GazeboInterface):
         width = min(width, MAX_IMAGE_DIM)
         height = min(height, MAX_IMAGE_DIM)
 
+        if step > 0:
+            await self.step(step, world=world)
+
         png = _solid_png(width, height)
         return {
             "data": png,
@@ -589,6 +769,8 @@ class MockGazeboAdapter(GazeboInterface):
             # rendered scene) so downstream vision consumers cannot mistake it.
             "synthetic": True,
             "backend": "mock",
+            "frame_sim_time": self._world(world).sim_time,
+            "observed_at_iterations": self._iterations(self._world(world)),
         }
 
     @staticmethod
@@ -605,11 +787,11 @@ class MockGazeboAdapter(GazeboInterface):
             return "double"
         return "string"
 
-    async def param_list(self, world: str = "default") -> List[str]:
+    async def param_list(self, world: str = "default") -> list[str]:
         """Return the sorted list of parameter names in the in-memory store."""
         return sorted(self._params.keys())
 
-    async def param_get(self, name: str, world: str = "default") -> Dict[str, Any]:
+    async def param_get(self, name: str, world: str = "default") -> dict[str, Any]:
         """Return {"name","type","value"} for ``name``.
 
         Raises:

@@ -1,0 +1,4 @@
+
+Setting parameter [nope] for registry namespace [/world/v040]...
+Failed to set parameter: parameter not declared, parameter name [nope]
+Parameter successfully set!

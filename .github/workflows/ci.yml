@@ -3,41 +3,220 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   lint:
-    name: Lint & type-check (Python ${{ matrix.python-version }})
+    name: Lint & type-check
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      # ruff and mypy analyse source without importing it, so this job needs
+      # neither ROS2 nor the package installed. Pinned to a minor series so a
+      # new upstream rule cannot turn main red without a deliberate bump.
+      - name: Install linters
+        run: python -m pip install --upgrade pip "ruff~=0.15.0" "mypy~=1.18"
+
+      - name: Ruff
+        run: ruff check src tests scripts/wheel_smoke.py
+
+      # Advisory: ROS2 stubs are unavailable here, so a clean run is not yet a
+      # gate. Tracked in docs/implementation/REMAINING_WORK.md.
+      - name: Mypy (advisory)
+        run: mypy src/gazebo_mcp
+        continue-on-error: true
+
+  test:
+    name: Tests (mock backend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # The suite imports rclpy/geometry_msgs, so it needs the RoboStack ROS2
+      # stack. pixi.lock makes that reproducible; plain pip cannot provide it,
+      # which is why CI ran no tests at all before v0.3.0.
+      - uses: prefix-dev/setup-pixi@v0.10.0
+        with:
+          environments: dev
+          cache: true
+          locked: true
+
+      # Every test is a blocking gate. The HTTP suites spin real uvicorn
+      # servers, so --timeout bounds a wedged socket rather than letting the job
+      # idle to the runner limit.
+      - name: Run suite
+        run: pixi run -e dev pytest -q -m "not gazebo" --timeout=300
+
+  build:
+    name: Build & install-from-wheel (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.10", "3.11", "3.12"]
-
     steps:
-      - name: Check out
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
-      - name: Install dev dependencies
+      - name: Build sdist + wheel
         run: |
-          python -m pip install --upgrade pip
-          # Install package + dev extras without ROS2 (rclpy is provided by the system)
-          pip install -e ".[dev]" || pip install ruff mypy black pydantic pyyaml
+          python -m pip install --upgrade pip build twine
+          # setuptools' build_py copies newer files into build/lib but never
+          # removes deleted ones, so a stale tree can resurrect a removed module
+          # into the wheel. Start clean.
+          rm -rf build dist
+          python -m build
+          twine check dist/*
 
-      - name: Ruff (lint)
-        run: ruff check src tests
+      # Regression gate for the v0.3.0 packaging bug: the server package used to
+      # live outside src/, so the wheel shipped without it and every installed
+      # copy failed at import. Assert the tree is actually in the artifact.
+      - name: Assert the wheel ships the server package
+        run: |
+          python - <<'PY'
+          import glob, sys, zipfile
+          wheel = glob.glob("dist/*.whl")[0]
+          names = zipfile.ZipFile(wheel).namelist()
+          required = [
+              "gazebo_mcp/server/app.py",
+              "gazebo_mcp/server/registry.py",
+              "gazebo_mcp/server/legacy_mount.py",
+              "gazebo_mcp/data/jetank_manifest.json",
+          ]
+          missing = [r for r in required if r not in names]
+          adapters = [
+              n for n in names
+              if n.startswith("gazebo_mcp/server/adapters/") and n.endswith(".py")
+          ]
+          if missing:
+              sys.exit(f"wheel {wheel} is missing: {missing}")
+          if len(adapters) < 10:
+              sys.exit(f"wheel {wheel} ships {len(adapters)} adapters, expected >= 10")
+          print(f"OK: {wheel} ships the server package ({len(adapters)} adapters)")
+          PY
 
-      - name: Black (format check)
-        run: black --check src tests
-        continue-on-error: true
+      # Install the built wheel into a venv that has NO repo checkout on
+      # sys.path and NO ROS2. --help exits before the lazy build_app() import,
+      # so wheel_smoke.py also starts the server in mock mode and calls a tool.
+      - name: Smoke-test the installed wheel (no repo, no ROS2)
+        run: |
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install --quiet "$(ls dist/*.whl)"
+          cd /tmp
+          /tmp/smoke/bin/python -c "import gazebo_mcp; print('version', gazebo_mcp.__version__)"
+          /tmp/smoke/bin/gazebo-mcp-server --help > /dev/null
+          /tmp/smoke/bin/python -m gazebo_mcp --help > /dev/null
+          echo "OK: entry points resolve from an installed wheel"
+          GAZEBO_BACKEND=mock /tmp/smoke/bin/python "$GITHUB_WORKSPACE/scripts/wheel_smoke.py"
 
-      - name: Mypy (type check)
-        # ROS imports are unavailable in CI; ignore_missing_imports is set in pyproject.toml
-        run: mypy src/gazebo_mcp || true
+      - name: Upload distributions
+        if: matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/*
+
+  manifests:
+    name: Validate marketplace manifests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      # Catches what a hand-rolled check cannot — e.g. server.json's description
+      # has a 100-character ceiling. Network-tolerant: a schema fetch failure
+      # skips rather than reddens the build.
+      - name: Validate server.json against the MCP registry schema
+        run: |
+          python -m pip install --quiet jsonschema
+          python - <<'PY'
+          import json, urllib.request, sys, jsonschema
+          doc = json.load(open("server.json"))
+          try:
+              schema = json.loads(urllib.request.urlopen(doc["$schema"], timeout=30).read())
+          except Exception as exc:
+              print(f"SKIP: could not fetch {doc['$schema']}: {exc}")
+              sys.exit(0)
+          errors = sorted(jsonschema.Draft202012Validator(schema).iter_errors(doc),
+                          key=lambda e: list(e.path))
+          for e in errors:
+              print(f"  {list(e.path)}: {e.message}")
+          sys.exit(f"server.json fails schema validation ({len(errors)} errors)" if errors else 0)
+          PY
+
+      # Keeps the published manifests honest: they must parse, and their version
+      # must not drift from pyproject.toml.
+      - name: Check manifests parse and versions agree
+        run: |
+          python - <<'PY'
+          import json, pathlib, re, sys, tomllib
+
+          version = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"]
+          errors = []
+
+          # pixi.toml and package.xml carry the same version and are easy to forget
+          # on a bump, so they are gated here too (RELEASING.md documents all six).
+          pixi_version = tomllib.loads(pathlib.Path("pixi.toml").read_text())["workspace"]["version"]
+          if pixi_version != version:
+              errors.append(f"pixi.toml version {pixi_version} != {version}")
+
+          pkg_xml = pathlib.Path("package.xml").read_text()
+          match = re.search(r"<version>([^<]+)</version>", pkg_xml)
+          if not match:
+              errors.append("package.xml has no <version> element")
+          elif match.group(1).strip() != version:
+              errors.append(f"package.xml version {match.group(1).strip()} != {version}")
+
+          plugin = json.loads(pathlib.Path(".claude-plugin/plugin.json").read_text())
+          market = json.loads(pathlib.Path(".claude-plugin/marketplace.json").read_text())
+          server = json.loads(pathlib.Path("server.json").read_text())
+          mcp = json.loads(pathlib.Path(".mcp.json").read_text())
+
+          if plugin.get("version") != version:
+              errors.append(f"plugin.json version {plugin.get('version')} != {version}")
+          if server.get("version") != version:
+              errors.append(f"server.json version {server.get('version')} != {version}")
+          for pkg in server.get("packages", []):
+              if pkg.get("version") != version:
+                  errors.append(f"server.json package version {pkg.get('version')} != {version}")
+          for entry in market.get("plugins", []):
+              if entry.get("version") not in (None, version):
+                  errors.append(f"marketplace.json plugin version {entry.get('version')} != {version}")
+          if "gazebo" not in mcp.get("mcpServers", {}):
+              errors.append(".mcp.json is missing the 'gazebo' server entry")
+
+          marker = f"<!-- mcp-name: {server['name']} -->"
+          if marker not in pathlib.Path("README.md").read_text():
+              errors.append(f"README.md is missing the registry ownership marker: {marker}")
+
+          if errors:
+              sys.exit("\n".join(errors))
+          print(f"OK: manifests parse and all declare {version}")
+          PY

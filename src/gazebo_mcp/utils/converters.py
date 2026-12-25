@@ -12,16 +12,14 @@ compatibility with ROS2 interfaces.
 
 import json
 import math
-from typing import Dict, Any, Optional, Tuple, List
-from dataclasses import asdict
+from typing import Any
 
 from .exceptions import InvalidParameterError
-from .validators import validate_quaternion, validate_orientation
-
+from .validators import validate_orientation, validate_quaternion
 
 # Pose conversions:
 
-def pose_to_dict(pose) -> Dict[str, Any]:
+def pose_to_dict(pose) -> dict[str, Any]:
     """
     Convert ROS2 Pose message to Python dictionary.
 
@@ -58,7 +56,7 @@ def pose_to_dict(pose) -> Dict[str, Any]:
     }
 
 
-def dict_to_pose(pose_dict: Dict[str, Any]):
+def dict_to_pose(pose_dict: dict[str, Any]):
     """
     Convert Python dictionary to ROS2 Pose message.
 
@@ -80,12 +78,12 @@ def dict_to_pose(pose_dict: Dict[str, Any]):
     """
     try:
         from geometry_msgs.msg import Pose
-    except ImportError:
+    except ImportError as err:
         raise InvalidParameterError(
             "ros2_package",
             "geometry_msgs",
             "installed ROS2 package (source ROS2 first)"
-        )
+        ) from err
 
     # Validate structure:
     if "position" not in pose_dict:
@@ -130,7 +128,7 @@ def dict_to_pose(pose_dict: Dict[str, Any]):
 
 # Twist conversions:
 
-def twist_to_dict(twist) -> Dict[str, Any]:
+def twist_to_dict(twist) -> dict[str, Any]:
     """
     Convert ROS2 Twist message to Python dictionary.
 
@@ -165,7 +163,7 @@ def twist_to_dict(twist) -> Dict[str, Any]:
     }
 
 
-def dict_to_twist(twist_dict: Dict[str, Any]):
+def dict_to_twist(twist_dict: dict[str, Any]):
     """
     Convert Python dictionary to ROS2 Twist message.
 
@@ -184,12 +182,12 @@ def dict_to_twist(twist_dict: Dict[str, Any]):
     """
     try:
         from geometry_msgs.msg import Twist
-    except ImportError:
+    except ImportError as err:
         raise InvalidParameterError(
             "ros2_package",
             "geometry_msgs",
             "installed ROS2 package (source ROS2 first)"
-        )
+        ) from err
 
     twist = Twist()
 
@@ -212,7 +210,7 @@ def dict_to_twist(twist_dict: Dict[str, Any]):
 
 # Transform conversions:
 
-def transform_to_dict(transform) -> Dict[str, Any]:
+def transform_to_dict(transform) -> dict[str, Any]:
     """
     Convert ROS2 Transform message to Python dictionary.
 
@@ -244,7 +242,7 @@ def transform_to_dict(transform) -> Dict[str, Any]:
     }
 
 
-def dict_to_transform(transform_dict: Dict[str, Any]):
+def dict_to_transform(transform_dict: dict[str, Any]):
     """
     Convert Python dictionary to ROS2 Transform message.
 
@@ -263,12 +261,12 @@ def dict_to_transform(transform_dict: Dict[str, Any]):
     """
     try:
         from geometry_msgs.msg import Transform
-    except ImportError:
+    except ImportError as err:
         raise InvalidParameterError(
             "ros2_package",
             "geometry_msgs",
             "installed ROS2 package (source ROS2 first)"
-        )
+        ) from err
 
     transform = Transform()
 
@@ -299,7 +297,7 @@ def dict_to_transform(transform_dict: Dict[str, Any]):
 
 # Quaternion ↔ Euler conversions:
 
-def quaternion_to_euler(x: float, y: float, z: float, w: float) -> Tuple[float, float, float]:
+def quaternion_to_euler(x: float, y: float, z: float, w: float) -> tuple[float, float, float]:
     """
     Convert quaternion to Euler angles (roll, pitch, yaw).
 
@@ -343,7 +341,7 @@ def quaternion_to_euler(x: float, y: float, z: float, w: float) -> Tuple[float, 
     return (roll, pitch, yaw)
 
 
-def euler_to_quaternion(roll: float, pitch: float, yaw: float) -> Tuple[float, float, float, float]:
+def euler_to_quaternion(roll: float, pitch: float, yaw: float) -> tuple[float, float, float, float]:
     """
     Convert Euler angles to quaternion.
 
@@ -426,7 +424,7 @@ def ros_msg_to_json(msg) -> str:
             "ros_msg",
             str(type(msg)),
             "supported ROS2 message type (install rosidl_runtime_py for full support)"
-        )
+        ) from None
 
 
 def json_to_ros_msg(json_str: str, msg_type: str):
@@ -465,7 +463,7 @@ def json_to_ros_msg(json_str: str, msg_type: str):
 
 # Batch conversions:
 
-def poses_to_dict_list(poses: List) -> List[Dict[str, Any]]:
+def poses_to_dict_list(poses: list) -> list[dict[str, Any]]:
     """
     Convert list of Pose messages to list of dictionaries.
 
@@ -482,7 +480,7 @@ def poses_to_dict_list(poses: List) -> List[Dict[str, Any]]:
     return [pose_to_dict(pose) for pose in poses]
 
 
-def dict_list_to_poses(pose_dicts: List[Dict[str, Any]]) -> List:
+def dict_list_to_poses(pose_dicts: list[dict[str, Any]]) -> list:
     """
     Convert list of dictionaries to list of Pose messages.
 

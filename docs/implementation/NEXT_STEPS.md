@@ -46,12 +46,12 @@ and unblock everything else.
   persistent clients. P2-real #6 deprecated-filter — skipped; folds into the C3 retire.)*
 
 ## Phase C — Finish P3 #1 + retire the old servers  *(DONE 2026-07-04)*
-- [x] **C1. Extract registry** (`846bfa0`) — `gz_mcp_server/server/registry.py:build_registry()`;
+- [x] **C1. Extract registry** (`846bfa0`) — `src/gazebo_mcp/server/registry.py:build_registry()`;
   `legacy_mount` + parity test decoupled from the retiring `sdk_app`.
 - [x] **C2. HTTP soak** (`da2519c`) — `test_p3_http_soak.py`: 72 sessions (12 concurrent x 6
   rounds > 64 cap), per-session isolation + LRU eviction, mock backend. Passes.
 - [x] **C3. Retire** (`2d85c29`) — deleted `server.py` + `sdk_server.py` +
-  `gz_mcp_server/server/{server,sdk_app}.py`; `gazebo-mcp-server`/`serve` repointed to the
+  `src/gazebo_mcp/server/{server,sdk_app}.py`; `gazebo-mcp-server`/`serve` repointed to the
   unified `fastmcp_server:main` (name kept); `gazebo-mcp-sdk`/`serve-sdk` removed; parity test
   repurposed to registry-integrity + unified-app name-parity. Suite 628 pass / 0 fail.
   - Residual P3 #1 (FastMCP couples advertised-schema ↔ validation; object-props stay bare

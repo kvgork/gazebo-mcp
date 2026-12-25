@@ -6,6 +6,8 @@ return the LATEST typed sample instead of dropping to the raw-text fallback.
 Pure string parsing — no gz / ROS needed, runs in the default (dev) suite.
 """
 
+import pytest
+
 from gazebo_mcp.bridge.adapters.modern_adapter import ModernGazeboAdapter
 
 _parse = ModernGazeboAdapter._parse_last_json_object
@@ -46,6 +48,14 @@ def test_empty_returns_none():
 #  code; these drive the production _gz_snapshot with a mocked `gz` subprocess so
 #  a revert of the wiring at modern_adapter.py fails here.)
 
+@pytest.fixture
+def gz_present(monkeypatch):
+    """conftest hides gz; these tests patch ``subprocess.run`` under it."""
+    from gazebo_mcp.bridge import gz_cli
+
+    monkeypatch.setattr(gz_cli, "gz_bin", lambda: "gz")
+
+
 def _snapshot_adapter():
     """A ModernGazeboAdapter with only the attrs _gz_snapshot touches — bypasses
     __init__ (no rclpy/ROS needed). ``self._parse_last_json_object`` still
@@ -58,7 +68,7 @@ def _snapshot_adapter():
     return adapter
 
 
-def test_gz_snapshot_returns_latest_typed_sample_on_multi_message_flush():
+def test_gz_snapshot_returns_latest_typed_sample_on_multi_message_flush(gz_present):
     from types import SimpleNamespace
     from unittest.mock import patch
 
@@ -70,7 +80,7 @@ def test_gz_snapshot_returns_latest_typed_sample_on_multi_message_flush():
     assert out == {"topic": "/imu", "format": "gz-json", "sample": {"seq": 2}, "typed": True}
 
 
-def test_gz_snapshot_non_json_falls_back_to_gz_text():
+def test_gz_snapshot_non_json_falls_back_to_gz_text(gz_present):
     from types import SimpleNamespace
     from unittest.mock import patch
 

@@ -8,9 +8,9 @@ understand and recover from errors.
 Based on: claude/skills/*/operations.py pattern
 """
 
-from dataclasses import dataclass, asdict
-from typing import Optional, Dict, Any, List
 import json
+from dataclasses import asdict, dataclass
+from typing import Any
 
 
 @dataclass
@@ -52,23 +52,23 @@ class OperationResult:
     """
 
     success: bool
-    data: Optional[Dict[str, Any]] = None
-    error: Optional[str] = None
-    error_code: Optional[str] = None
-    suggestions: Optional[List[str]] = None
-    example_fix: Optional[str] = None
-    metadata: Optional[Dict[str, Any]] = None
+    data: dict[str, Any] | None = None
+    error: str | None = None
+    error_code: str | None = None
+    suggestions: list[str] | None = None
+    example_fix: str | None = None
+    metadata: dict[str, Any] | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
         return asdict(self)
 
-    def to_json(self, indent: Optional[int] = None) -> str:
+    def to_json(self, indent: int | None = None) -> str:
         """Convert to JSON string."""
         return json.dumps(self.to_dict(), indent=indent)
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> 'OperationResult':
+    def from_dict(cls, data: dict[str, Any]) -> 'OperationResult':
         """Create from dictionary."""
         return cls(**data)
 
@@ -125,7 +125,7 @@ class ErrorCodes:
     UNKNOWN_ERROR = "UNKNOWN_ERROR"
 
 
-def success_result(data: Dict[str, Any], metadata: Optional[Dict[str, Any]] = None) -> OperationResult:
+def success_result(data: dict[str, Any], metadata: dict[str, Any] | None = None) -> OperationResult:
     """
     Create a success result.
 
@@ -146,9 +146,9 @@ def success_result(data: Dict[str, Any], metadata: Optional[Dict[str, Any]] = No
 def error_result(
     error: str,
     error_code: str,
-    suggestions: Optional[List[str]] = None,
-    example_fix: Optional[str] = None,
-    metadata: Optional[Dict[str, Any]] = None
+    suggestions: list[str] | None = None,
+    example_fix: str | None = None,
+    metadata: dict[str, Any] | None = None
 ) -> OperationResult:
     """
     Create an error result with helpful suggestions.
@@ -186,7 +186,7 @@ def model_not_found_error(model_name: str) -> OperationResult:
             "Check GAZEBO_MODEL_PATH environment variable",
             "Download model from gazebosim.org"
         ],
-        example_fix=f'# Use a standard model:\nspawn_model("turtlebot3_burger", x=0, y=0)'
+        example_fix='# Use a standard model:\nspawn_model("turtlebot3_burger", x=0, y=0)'
     )
 
 

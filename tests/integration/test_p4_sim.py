@@ -3,7 +3,7 @@ P4 headline acceptance: the OPTIONAL ``sim_*`` REP-2018 ``simulation_interfaces`
 portability shim, mock-verified in-process, with NO Gazebo / ROS2 running.
 
 The ``sim_*`` tools are strictly non-default: ``build_app()`` only registers
-them when ``GAZEBO_SIM_TOOLS=1`` (see ``gz_mcp_server.server.app.build_app``).
+them when ``GAZEBO_SIM_TOOLS=1`` (see ``gazebo_mcp.server.app.build_app``).
 This module sets that flag (alongside the existing mock-backend override) so
 the tools mount for every test here, and separately verifies the OFF/default
 gating behaviour in ``test_p4_sim_tools_gated_off_by_default``.
@@ -20,21 +20,13 @@ low-level server (``mcp._mcp_server``), mirroring ``test_p1_actuation.py``.
 """
 
 import json
-import sys
-from pathlib import Path
 
 import anyio
 import pytest
-
-# Repo root + src on path so both the top-level gz_mcp_server package and the
-# gazebo_mcp package (under src/) resolve.
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
 from mcp.shared.memory import create_connected_server_and_client_session as client_session
 
-from gz_mcp_server.server.app import build_app
+from gazebo_mcp.bridge.config import GazeboConfig
+from gazebo_mcp.server.app import build_app
 
 CUBE_SDF = "<sdf version='1.7'/>"
 
@@ -123,7 +115,7 @@ def test_p4_sim_get_features():
             # wired into default backend-selection.
             assert "available" in data["real_adapter"]
             assert "SimInterfacesAdapter" in data["real_adapter"]
-            assert data["world"] == "default"
+            assert data["world"] == GazeboConfig.from_environment().world_name
 
     anyio.run(_run)
 
@@ -200,6 +192,6 @@ def test_p4_sim_reset():
         async with client_session(mcp._mcp_server) as client:
             result = _payload(await client.call_tool("sim_reset", {}))
             assert result["success"] is True, result
-            assert result["data"]["world"] == "default"
+            assert result["data"]["world"] == GazeboConfig.from_environment().world_name
 
     anyio.run(_run)

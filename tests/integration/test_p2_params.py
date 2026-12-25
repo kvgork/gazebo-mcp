@@ -20,21 +20,12 @@ low-level server (``mcp._mcp_server``), mirroring ``test_p1_actuation.py``.
 """
 
 import json
-import sys
-from pathlib import Path
 
 import anyio
 import pytest
-
-# Repo root + src on path so both the top-level gz_mcp_server package and the
-# gazebo_mcp package (under src/) resolve.
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
 from mcp.shared.memory import create_connected_server_and_client_session as client_session
 
-from gz_mcp_server.server.app import build_app
+from gazebo_mcp.server.app import build_app
 
 
 @pytest.fixture(autouse=True)

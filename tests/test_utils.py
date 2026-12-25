@@ -7,50 +7,43 @@ Run with:
     pytest tests/test_utils.py -v
 """
 
-import pytest
 import math
-from gazebo_mcp.utils.exceptions import (
-    InvalidParameterError,
-    MissingParameterError,
-    GazeboMCPError
-)
-from gazebo_mcp.utils.validators import (
-    validate_coordinate,
-    validate_position,
-    validate_angle,
-    validate_orientation,
-    validate_quaternion,
-    validate_model_name,
-    validate_entity_name,
-    validate_sensor_type,
-    validate_timeout,
-    validate_positive,
-    validate_non_negative,
-    validate_response_format,
-    VALID_SENSOR_TYPES
-)
-from gazebo_mcp.utils.converters import (
-    quaternion_to_euler,
-    euler_to_quaternion
-)
+
+import pytest
+
+from gazebo_mcp.utils.converters import euler_to_quaternion, quaternion_to_euler
+from gazebo_mcp.utils.exceptions import GazeboMCPError, InvalidParameterError, MissingParameterError
 from gazebo_mcp.utils.geometry import (
-    quaternion_multiply,
+    angle_between_vectors,
+    degrees_to_radians,
+    distance_2d,
+    distance_3d,
+    normalize_angle,
+    quaternion_angle_diff,
     quaternion_conjugate,
     quaternion_inverse,
+    quaternion_multiply,
     quaternion_normalize,
     quaternion_slerp,
+    radians_to_degrees,
+    rotate_vector,
     transform_compose,
     transform_inverse,
-    rotate_vector,
-    distance_3d,
-    distance_2d,
-    angle_between_vectors,
-    quaternion_angle_diff,
-    normalize_angle,
-    degrees_to_radians,
-    radians_to_degrees
 )
-
+from gazebo_mcp.utils.validators import (
+    VALID_SENSOR_TYPES,
+    validate_angle,
+    validate_coordinate,
+    validate_model_name,
+    validate_non_negative,
+    validate_orientation,
+    validate_position,
+    validate_positive,
+    validate_quaternion,
+    validate_response_format,
+    validate_sensor_type,
+    validate_timeout,
+)
 
 # Test Validators:
 
@@ -332,11 +325,11 @@ class TestGeometry:
 
         # At t=0, should be q1:
         q_start = quaternion_slerp(q1, q2, 0.0)
-        assert all(abs(a - b) < 1e-5 for a, b in zip(q_start, q1))
+        assert all(abs(a - b) < 1e-5 for a, b in zip(q_start, q1, strict=True))
 
         # At t=1, should be q2:
         q_end = quaternion_slerp(q1, q2, 1.0)
-        assert all(abs(a - b) < 1e-5 for a, b in zip(q_end, q2))
+        assert all(abs(a - b) < 1e-5 for a, b in zip(q_end, q2, strict=True))
 
     def test_rotate_vector(self):
         """Test vector rotation."""

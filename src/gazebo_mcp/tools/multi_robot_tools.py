@@ -9,20 +9,18 @@ without a running Gazebo instance.
 """
 
 import math
-from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
+from typing import Any
 
+from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.tools._honesty import mock_only
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboMCPError
+from gazebo_mcp.utils.logger import get_logger
 from gazebo_mcp.utils.validators import (
     validate_entity_name,
     validate_positive,
-    validate_non_negative,
-    validate_response_format,
-    validate_position,
 )
-from gazebo_mcp.utils.logger import get_logger
-from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
 
 __all__ = [
     "spawn_robot_fleet",
@@ -36,7 +34,7 @@ __all__ = [
 _logger = get_logger("multi_robot_tools")
 
 # Module-level state:
-_fleets: Dict[str, dict] = {}
+_fleets: dict[str, dict] = {}
 
 # Valid enum sets:
 _VALID_FORMATIONS = {"line", "grid", "circle", "random"}
@@ -60,7 +58,7 @@ def _now() -> str:
 
 def _compute_formation_poses(
     count: int, formation: str, spacing: float, origin: dict
-) -> List[Dict[str, float]]:
+) -> list[dict[str, float]]:
     """
     Compute deterministic, collision-free poses for a fleet.
 
@@ -77,7 +75,7 @@ def _compute_formation_poses(
     oy = origin.get("y", 0.0)
     oz = origin.get("z", 0.0)
 
-    poses: List[Dict[str, float]] = []
+    poses: list[dict[str, float]] = []
 
     if formation == "line":
         # Robots along +x at fixed spacing.
@@ -128,6 +126,7 @@ def _compute_formation_poses(
     return poses
 
 
+@mock_only("multi-robot control is not integrated; no robot is spawned, queried or commanded")
 def spawn_robot_fleet(
     robot_type: str,
     count: int,
@@ -208,7 +207,7 @@ def spawn_robot_fleet(
         fleet_id = f"fleet_{len(_fleets) + 1}"
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real-mode fleet spawn not yet implemented; using deterministic mock poses",
                 fleet_id=fleet_id,
@@ -268,7 +267,7 @@ def spawn_robot_fleet(
         )
 
 
-def _mock_robot_status(name: str, index: int) -> Dict[str, Any]:
+def _mock_robot_status(name: str, index: int) -> dict[str, Any]:
     """Build a deterministic per-robot status payload."""
     return {
         "name": name,
@@ -282,6 +281,7 @@ def _mock_robot_status(name: str, index: int) -> Dict[str, Any]:
     }
 
 
+@mock_only("multi-robot control is not integrated; no robot is spawned, queried or commanded")
 def get_fleet_status(
     fleet_id: str = None,
     response_format: str = "concise",
@@ -338,7 +338,7 @@ def get_fleet_status(
             )
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning("Real-mode fleet status not implemented; returning mock status")
         else:
             _logger.info("Fleet status collected (mock mode)", fleet_count=len(fleets_status))
@@ -370,7 +370,7 @@ def get_fleet_status(
         )
 
 
-def _resolve_targets(fleet_id: str, targets: list) -> List[str]:
+def _resolve_targets(fleet_id: str, targets: list) -> list[str]:
     """Resolve dispatch target robot names within a fleet (None = whole fleet)."""
     fleet = _fleets[fleet_id]
     all_names = [r["name"] for r in fleet["robots"]]
@@ -379,7 +379,7 @@ def _resolve_targets(fleet_id: str, targets: list) -> List[str]:
     return [name for name in all_names if name in set(targets)]
 
 
-def _pick_fleet_id(fleet_id: str) -> Optional[str]:
+def _pick_fleet_id(fleet_id: str) -> str | None:
     """Pick the fleet to act on: explicit id, else the only/first fleet."""
     if fleet_id is not None:
         return fleet_id
@@ -388,6 +388,7 @@ def _pick_fleet_id(fleet_id: str) -> Optional[str]:
     return None
 
 
+@mock_only("multi-robot control is not integrated; no robot is spawned, queried or commanded")
 def send_fleet_command(
     command: str,
     fleet_id: str = None,
@@ -443,7 +444,7 @@ def send_fleet_command(
         params = params or {}
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning("Real-mode fleet command not implemented; simulating dispatch")
         else:
             _logger.info(
@@ -484,6 +485,7 @@ def send_fleet_command(
         )
 
 
+@mock_only("multi-robot control is not integrated; no robot is spawned, queried or commanded")
 def apply_swarm_behavior(
     behavior: str,
     fleet_id: str = None,
@@ -538,7 +540,7 @@ def apply_swarm_behavior(
         params = params or {}
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning("Real-mode swarm behavior not implemented; simulating application")
         else:
             _logger.info(
@@ -575,6 +577,7 @@ def apply_swarm_behavior(
         )
 
 
+@mock_only("multi-robot control is not integrated; no robot is spawned, queried or commanded")
 def visualize_robot_network(
     fleet_id: str = None,
     show: list = None,
@@ -634,7 +637,7 @@ def visualize_robot_network(
         names = [r["name"] for r in robots]
 
         # Build a deterministic mock marker payload per requested layer.
-        markers: Dict[str, Any] = {}
+        markers: dict[str, Any] = {}
         for layer in show:
             if layer == "comms_graph":
                 edges = [
@@ -644,7 +647,7 @@ def visualize_robot_network(
             elif layer == "task_allocation":
                 markers[layer] = {
                     "type": "TEXT_VIEW_FACING",
-                    "labels": {n: "idle" for n in names},
+                    "labels": dict.fromkeys(names, "idle"),
                 }
             elif layer == "formation_lines":
                 markers[layer] = {
@@ -663,7 +666,7 @@ def visualize_robot_network(
         )
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning("Real-mode network visualization not implemented; returning mock markers")
         else:
             _logger.info(
@@ -702,6 +705,7 @@ def visualize_robot_network(
         )
 
 
+@mock_only("multi-robot control is not integrated; no robot is spawned, queried or commanded")
 def enable_multi_robot_collision_avoidance(
     fleet_id: str = None,
     method: str = "velocity_obstacles",
@@ -757,7 +761,7 @@ def enable_multi_robot_collision_avoidance(
         params = params or {}
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning("Real-mode collision avoidance not implemented; simulating config")
         else:
             _logger.info(

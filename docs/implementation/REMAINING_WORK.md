@@ -108,7 +108,7 @@
 ---
 
 ## C. Cross-cutting / hygiene
-- **Single-server unification is DONE + old servers RETIRED** (P3 + C1/C2/C3, 2026-07-04): the unified FastMCP app (88 tools = 19 lean + 69 legacy, stdio+HTTP, per-session isolation) is now the SOLE server. C1 extracted the curated registry to `gz_mcp_server/server/registry.py` (decoupled `legacy_mount` from the low-level server); C2 HTTP soak passed (72 sessions, isolation + LRU eviction, `test_p3_http_soak.py`); C3 deleted `server.py` + `sdk_server.py` + `gz_mcp_server/server/server.py` (GazeboMCPServer) + `sdk_app.py` (build_server). `gazebo-mcp-server` console script + pixi `serve` repointed to `fastmcp_server:main` (name preserved); `gazebo-mcp-sdk`/`serve-sdk` removed. Schema-fidelity divergence (P3 #1) remains **partially resolved** (array items restored; object-props + validation-location are the documented intrinsic FastMCP-1.27.1 constraint — won't-fix).
+- **Single-server unification is DONE + old servers RETIRED** (P3 + C1/C2/C3, 2026-07-04): the unified FastMCP app (88 tools = 19 lean + 69 legacy, stdio+HTTP, per-session isolation) is now the SOLE server. C1 extracted the curated registry to `src/gazebo_mcp/server/registry.py` (decoupled `legacy_mount` from the low-level server); C2 HTTP soak passed (72 sessions, isolation + LRU eviction, `test_p3_http_soak.py`); C3 deleted `server.py` + `sdk_server.py` + `src/gazebo_mcp/server/server.py` (GazeboMCPServer) + `sdk_app.py` (build_server). `gazebo-mcp-server` console script + pixi `serve` repointed to `fastmcp_server:main` (name preserved); `gazebo-mcp-sdk`/`serve-sdk` removed. Schema-fidelity divergence (P3 #1) remains **partially resolved** (array items restored; object-props + validation-location are the documented intrinsic FastMCP-1.27.1 constraint — won't-fix).
 - **Dual-transport window:** stdio remains CI/default transport; no removal date for stdio. Decide HTTP-default flip criteria after a soak.
 - **HTTP security:** transport is unauthenticated (localhost default + warning). Add auth/proxy guidance before any non-loopback deployment.
 - **`ConnectionManager` multi-CM teardown (minor, surfaced 2026-07-10 by D4/P3-real):** each per-HTTP-session real bridge owns its own `ConnectionManager`, but `disconnect()` calls a GLOBAL `rclpy.shutdown()`. With multiple concurrent real-backend sessions in one process, the first teardown shuts the shared rclpy context and the other executor threads raise `ExternalShutdownException` → pytest emits benign `PytestUnhandledThreadExceptionWarning`s (tests still pass; gz procs clean). A proper fix = per-`ConnectionManager` rclpy `Context` (isolated init/shutdown). Only matters for multi-session real-backend HTTP; mock HTTP (the CI default) is unaffected (node-less, no CM).
@@ -117,6 +117,88 @@
 - **ResultFilter doc-vs-code gap:** `model_management.list_models` advertises a "ResultFilter pattern" (in docstrings + the `filtered` format's `filter_examples`) that this repo does NOT implement (`ResultFilter` lives only in the external `skills.common`). Either implement a minimal `ResultFilter` in `gazebo_mcp.utils` (search/filter_by_field/limit/top_n_by_field) or stop advertising it in the tool output/docstrings.
 - **Test flakiness — RESOLVED 2026-07-04 (A2):** `test_p3_progress_spike` (and the HTTP suite) no longer flake. `_UvicornServer` bound a pre-picked `_free_port()` (TOCTOU: pick → close → rebind), which collided under full-suite concurrency. Now binds `port=0` (OS assigns at bind) and reads the real port back after startup.
 - `/go` not yet run — 21 commits on `feature/p0-bridge-mock` unpushed; open the PR.
+
+## D. Deferred by the v0.3.0 release prep (2026-07-25)
+
+These were found while making the package releasable and deliberately left out of
+scope. Recorded here so they are not rediscovered as surprises.
+
+- **Mock-result honesty audit (highest value).** ~18 sites across
+  `tools/{slam,sensor,world,developer,multi_robot,simulation}_tools.py` log
+  "Real-mode X not yet implemented - using mock result" and then return a
+  success-shaped payload with a `"note"` field, **even when a real Gazebo is
+  attached**. The warning goes to a log the MCP client never sees.
+  **Resolved in v0.4.0:** 46 functions return `NOT_IMPLEMENTED` on a real backend.
+  `GAZEBO_STRICT_BACKEND`, which this item used to recommend, has no effect.
+- **Container support.** The README documented a `Dockerfile`,
+  `docker-compose.yml`, and a `--profile monitoring` workflow that do not exist.
+  The fiction was removed rather than the files added; add real ones or leave the
+  pixi environment as the reproducible-environment answer.
+- **`package.xml` dependency rot.** It declares `gazebo_ros`, `gazebo_ros_pkgs`,
+  `gazebo_msgs`, and `turtlebot3_gazebo` — Classic-Gazebo/Humble-era packages with
+  no Jazzy release — and lists both `ament_cmake` and `ament_python` as buildtools.
+  Only the version and maintainer fields were corrected. Decide whether this
+  package is really distributed via ROS/colcon, and prune accordingly.
+- **Humble/Jazzy documentation split.** 20+ tracked files still instruct
+  `ros-humble-*` while the pixi environment pins Jazzy. The repo genuinely
+  supports both, so this is a consistency sweep, not a bug — but the guides should
+  pick a primary and say so.
+- **mypy is advisory in CI.** ROS2 stubs are unavailable on the plain-pip lint
+  runner, so `mypy src/gazebo_mcp` cannot be a gate yet. Either run it inside the
+  pixi environment (where the ROS packages exist) or add stub packages, then
+  promote it to blocking.
+- **PyPI publication + MCP registry submission.** `server.json` is written and
+  schema-valid but unpublished, because it declares a `pypi` package that does not
+  exist. The name `gazebo-mcp` is unregistered on PyPI and should be claimed before
+  anything advertises it. See `RELEASING.md` §3.
+- **OWN-mode world template is not packaged** (found by the v0.3.0 grill review;
+  pre-existing, not a regression). `bridge/world_provisioner.py:161` opens a
+  template under `worlds/`, which ships in neither the wheel nor the sdist, so
+  OWN-mode raises `FileNotFoundError` from an installed copy. Reachable only via
+  the opt-in, undocumented `GAZEBO_OWN_WORLD`, which defaults to off, and no test
+  covers it. Fix by shipping the template as package data (like
+  `data/jetank_manifest.json`) or by failing with a clear message; either way add a
+  test.
+- **`src/gazebo_mcp/server/README.md` (469 lines) is not in the wheel or sdist**
+  while the root README links to it. Harmless on GitHub, a dead link for anyone
+  reading from an installed copy.
+- **`ruff format` / black.** The codebase is not auto-formatted and the CI format
+  check was dropped rather than made blocking (it had been `continue-on-error`
+  since it was added, so no signal was lost). Adopting a formatter is a separate,
+  large, mechanical diff.
+
+---
+
+## E. After v0.4.0
+
+### Future work (not in v0.4.0)
+
+- gz-transport Python bindings instead of one CLI process per call.
+- Spawn, delete and set-pose over the `gz` CLI.
+- A `ControlWorld` fallback for hosts without `gz`.
+- JPEG and the camera `quality` parameter.
+- Runtime (post-launch) recording; seeking inside a replay.
+- Contacts without a contact sensor, and contact sensors with a custom `<topic>`.
+- Per-HTTP-session worlds on a real backend.
+- A path root for the lifecycle tools.
+- A memory cap on the launched Gazebo.
+- Removing the 69 legacy tools.
+- Replaying a recording that contains a world reset (today the scene is empty).
+- `confirm_unmanaged` for `sim_reset` and `gazebo_reset_simulation`, which reset a
+  world this server did not start without asking.
+- A camera capture of thousands of steps in a world below about 0.17x real time
+  outlives its 60 s listener; it fails and says how many steps were done.
+- A subscribed `gz://sensor/{name}` keeps its topic when another world is started;
+  subscribe again. A resource read does not retry a ROS connection that failed when
+  the session opened; a tool call does.
+- `world_pause` cannot interrupt a running step; it waits for the step to end.
+
+### Not verified in v0.4.0
+
+- The `classic` and `sim_interfaces` adapters against a live simulator.
+- Reading the real-time factor setting back from Gazebo (not possible today).
+- A joint trajectory, and joint velocity or force commands, that really move a joint.
+  Wrenches and joint positions are tested live through `parameter_bridge`.
 
 ---
 

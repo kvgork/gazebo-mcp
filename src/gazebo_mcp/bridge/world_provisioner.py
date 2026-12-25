@@ -24,11 +24,9 @@ import json
 import os
 import string
 import tempfile
-from typing import List, Optional
 
-from .config import GazeboConfig
 from ..utils.logger import get_logger
-
+from .config import GazeboConfig
 
 # Path to the world template, resolved relative to the repo root.
 # (this file: <repo>/src/gazebo_mcp/bridge/world_provisioner.py)
@@ -52,11 +50,11 @@ class WorldProvisioner:
         self.config = config
         self.logger = get_logger("world_provisioner")
         self._proc = None  # launched subprocess (OWN mode only)
-        self._rendered_path: Optional[str] = None  # temp SDF path (OWN mode)
+        self._rendered_path: str | None = None  # temp SDF path (OWN mode)
 
     # -- public API --
 
-    async def provision(self) -> Optional[str]:
+    async def provision(self) -> str | None:
         """
         Provision the world.
 
@@ -116,7 +114,7 @@ class WorldProvisioner:
 
     # -- internals --
 
-    def _load_models(self) -> List[dict]:
+    def _load_models(self) -> list[dict]:
         """Load model definitions from the JSON manifest, if any."""
         manifest = self.config.model_manifest
         if not manifest:
@@ -125,7 +123,7 @@ class WorldProvisioner:
             self.logger.warning(f"Model manifest not found: {manifest}")
             return []
         try:
-            with open(manifest, "r") as f:
+            with open(manifest) as f:
                 data = json.load(f)
         except (OSError, json.JSONDecodeError) as e:
             self.logger.warning(f"Could not read model manifest {manifest}: {e}")
@@ -136,7 +134,7 @@ class WorldProvisioner:
         return data if isinstance(data, list) else []
 
     @staticmethod
-    def _render_models(models: List[dict]) -> str:
+    def _render_models(models: list[dict]) -> str:
         """Render manifest models into <include> blocks for the world body."""
         blocks = []
         for m in models:
@@ -160,7 +158,7 @@ class WorldProvisioner:
         Uses :class:`string.Template` (``$world_name`` etc.) so no jinja2
         dependency is required. The template file lives at ``_TEMPLATE_PATH``.
         """
-        with open(_TEMPLATE_PATH, "r") as f:
+        with open(_TEMPLATE_PATH) as f:
             template_src = f.read()
 
         models = self._render_models(self._load_models())

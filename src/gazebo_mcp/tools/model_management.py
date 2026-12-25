@@ -7,19 +7,21 @@ Implements the ResultFilter pattern for 98.7% token efficiency.
 Based on MCP code execution efficiency pattern from Anthropic.
 """
 
-from typing import Dict, Any, List, Optional
 from datetime import datetime
+from typing import Any
 from xml.sax.saxutils import escape as xml_escape
 
+from gazebo_mcp.bridge.config import GazeboConfig
+from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.tools._honesty import label_on_mock, unavailable
 from gazebo_mcp.utils import OperationResult, TokenEstimates
+from gazebo_mcp.utils.converters import euler_to_quaternion
 from gazebo_mcp.utils.exceptions import (
     GazeboMCPError,
     ModelNotFoundError,
 )
-from gazebo_mcp.utils.validators import validate_model_name, validate_position, validate_orientation
-from gazebo_mcp.utils.converters import euler_to_quaternion
 from gazebo_mcp.utils.logger import get_logger
-from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.utils.validators import validate_model_name, validate_orientation, validate_position
 
 _logger = get_logger("model_management")
 
@@ -34,9 +36,14 @@ __all__ = [
 ]
 
 
+# Not read from Gazebo; every list_models payload says so.
+_GUESSED_FIELDS = "type and complexity are guessed from the model name, not read from Gazebo"
+
+
+@label_on_mock
 def list_models(
     response_format: str = "filtered",
-    world: str = "default"
+    world: str | None = None
 ) -> OperationResult:
     """
     List all models in Gazebo simulation.
@@ -50,7 +57,7 @@ def list_models(
             - "concise": Names and states only (~200 tokens/model)
             - "filtered": Full data for local filtering (~1000 tokens base + full data)
             - "detailed": Everything including meshes (~500+ tokens/model)
-        world: Target world name (Modern Gazebo only, default: "default")
+        world: Target world name (Modern Gazebo only, default: the configured world)
 
     Returns:
         OperationResult with models data in requested format
@@ -104,6 +111,9 @@ def list_models(
 
             _logger.info(f"Retrieved {len(all_models)} models from Gazebo")
         else:
+            r = unavailable("list_models")
+            if r is not None:
+                return r
             all_models = _get_mock_models()
             _logger.warning("Using mock data - Gazebo not available")
 
@@ -116,12 +126,18 @@ def list_models(
         )
 
     if response_format == "summary":
-        types = list(set(m.get("type", "unknown") for m in all_models))
-        states = list(set(m.get("state", "unknown") for m in all_models))
+        types = list({m.get("type", "unknown") for m in all_models})
+        states = list({m.get("state", "unknown") for m in all_models})
 
         return OperationResult(
             success=True,
-            data={"count": len(all_models), "types": types, "states": states, "token_estimate": 50},
+            data={
+                "count": len(all_models),
+                "guessed_fields": _GUESSED_FIELDS,
+                "types": types,
+                "states": states,
+                "token_estimate": 50,
+            },
         )
 
     elif response_format == "concise":
@@ -140,6 +156,7 @@ def list_models(
             data={
                 "models": concise_models,
                 "count": len(all_models),
+                "guessed_fields": _GUESSED_FIELDS,
                 "token_estimate": len(all_models) * 20,
             },
         )
@@ -150,6 +167,7 @@ def list_models(
             data={
                 "models": all_models,
                 "count": len(all_models),
+                "guessed_fields": _GUESSED_FIELDS,
                 "filter_examples": {
                     "search_by_name": "ResultFilter.search(models, 'turtlebot', ['name'])",
                     "filter_by_state": "ResultFilter.filter_by_field(models, 'state', 'active')",
@@ -185,11 +203,13 @@ active_turtlebots = ResultFilter.filter_by_field(turtlebots, "state", "active")
             data={
                 "models": all_models,
                 "count": len(all_models),
+                "guessed_fields": _GUESSED_FIELDS,
                 "token_estimate": len(all_models) * TokenEstimates.TOKENS_PER_MODEL * 5,
             },
         )
 
 
+@label_on_mock
 def spawn_model(
     model_name: str,
     x: float = 0.0,
@@ -198,8 +218,8 @@ def spawn_model(
     roll: float = 0.0,
     pitch: float = 0.0,
     yaw: float = 0.0,
-    namespace: Optional[str] = None,
-    world: str = "default",
+    namespace: str | None = None,
+    world: str | None = None,
     geometry: str = "box",
     size: tuple = (1.0, 1.0, 1.0),
     color: tuple = (0.0, 1.0, 0.0, 1.0),
@@ -213,7 +233,7 @@ def spawn_model(
         x, y, z: Position coordinates
         roll, pitch, yaw: Orientation (radians)
         namespace: Optional ROS2 namespace for the model
-        world: Target world name (Modern Gazebo only, default: "default")
+        world: Target world name (Modern Gazebo only, default: the configured world)
         geometry: Geometry type (box, sphere, cylinder)
         size: Size tuple (x, y, z)
         color: RGBA color tuple
@@ -311,7 +331,20 @@ def spawn_model(
                         "spawned_at": datetime.utcnow().isoformat() + "Z",
                     },
                 )
+            else:
+                return OperationResult(
+                    success=False,
+                    error=f"Failed to spawn model '{model_name}'",
+                    error_code="SPAWN_FAILED",
+                    suggestions=[
+                        "Check that the entity name is unique",
+                        "Check Gazebo logs for detailed error information",
+                    ],
+                )
         else:
+            r = unavailable("spawn_model")
+            if r is not None:
+                return r
             _logger.warning(f"Mock spawning {model_name} - Gazebo not available")
             return OperationResult(
                 success=True,
@@ -338,6 +371,7 @@ def spawn_model(
         return OperationResult(success=False, error=f"Failed to spawn model: {e}", error_code="SPAWN_ERROR")
 
 
+@label_on_mock
 def spawn_sdf(
     entity_name: str,
     sdf_xml: str,
@@ -347,7 +381,7 @@ def spawn_sdf(
     roll: float = 0.0,
     pitch: float = 0.0,
     yaw: float = 0.0,
-    world: str = "default",
+    world: str | None = None,
 ) -> OperationResult:
     """
     Spawn a model from an SDF or URDF XML string.
@@ -371,7 +405,7 @@ def spawn_sdf(
             For URDF: wrap in <robot>...</robot>
         x, y, z: Spawn position coordinates (meters)
         roll, pitch, yaw: Spawn orientation (radians)
-        world: Target world name (Modern Gazebo only, default: "default")
+        world: Target world name (Modern Gazebo only, default: the configured world)
 
     Returns:
         OperationResult with spawn status
@@ -470,6 +504,9 @@ def spawn_sdf(
                     ],
                 )
         else:
+            r = unavailable("spawn_sdf")
+            if r is not None:
+                return r
             _logger.warning(f"Mock spawning SDF entity {entity_name} - Gazebo not available")
             return OperationResult(
                 success=True,
@@ -499,16 +536,17 @@ def spawn_sdf(
         )
 
 
+@label_on_mock
 def delete_model(
     model_name: str,
-    world: str = "default"
+    world: str | None = None
 ) -> OperationResult:
     """
     Delete a model from Gazebo simulation.
 
     Args:
         model_name: Name of the model to delete
-        world: Target world name (Modern Gazebo only, default: "default")
+        world: Target world name (Modern Gazebo only, default: the configured world)
 
     Returns:
         OperationResult with deletion status
@@ -538,6 +576,9 @@ def delete_model(
                     error_code="DELETE_FAILED",
                 )
         else:
+            r = unavailable("delete_model")
+            if r is not None:
+                return r
             _logger.warning(f"Mock deleting {model_name} - Gazebo not available")
             return OperationResult(
                 success=True,
@@ -567,10 +608,11 @@ def delete_model(
         return OperationResult(success=False, error=f"Failed to delete model: {e}", error_code="DELETE_ERROR")
 
 
+@label_on_mock
 def get_model_state(
     model_name: str,
     response_format: str = "concise",
-    world: str = "default"
+    world: str | None = None
 ) -> OperationResult:
     """
     Get the current state of a model.
@@ -578,7 +620,7 @@ def get_model_state(
     Args:
         model_name: Name of the model
         response_format: "concise" | "detailed"
-        world: Target world name (Modern Gazebo only, default: "default")
+        world: Target world name (Modern Gazebo only, default: the configured world)
 
     Returns:
         OperationResult with model state
@@ -601,7 +643,7 @@ def get_model_state(
                     success=False,
                     error=f"Model '{model_name}' not found",
                     error_code="MODEL_NOT_FOUND",
-                    suggestions=[f"Check model name. Use list_models() to see available models."],
+                    suggestions=["Check model name. Use list_models() to see available models."],
                 )
 
             from gazebo_mcp.utils.converters import quaternion_to_euler
@@ -638,6 +680,9 @@ def get_model_state(
                     },
                 )
         else:
+            r = unavailable("get_model_state")
+            if r is not None:
+                return r
             _logger.warning(f"Mock state for {model_name} - Gazebo not available")
             if response_format == "concise":
                 return OperationResult(
@@ -687,12 +732,13 @@ def get_model_state(
         return OperationResult(success=False, error=f"Failed to get model state: {e}", error_code="GET_STATE_ERROR")
 
 
+@label_on_mock
 def set_model_state(
     model_name: str,
-    pose: Optional[Dict] = None,
-    twist: Optional[Dict] = None,
+    pose: dict | None = None,
+    twist: dict | None = None,
     reference_frame: str = "world",
-    world: str = "default",
+    world: str | None = None,
 ) -> OperationResult:
     """
     Set model pose and/or velocity.
@@ -713,7 +759,7 @@ def set_model_state(
                 "angular": {"x": float, "y": float, "z": float}
             }
         reference_frame: Reference frame for pose (Classic only, ignored by Modern)
-        world: Target world name (Modern Gazebo only, default: "default")
+        world: Target world name (Modern Gazebo only, default: the configured world)
 
     Returns:
         OperationResult with update status
@@ -781,6 +827,9 @@ def set_model_state(
                 )
 
         else:
+            r = unavailable("set_model_state")
+            if r is not None:
+                return r
             _logger.warning(f"Mock set_model_state for {model_name} - Gazebo not available")
 
             instructions = []
@@ -877,12 +926,13 @@ def _estimate_complexity(model_name: str) -> int:
     return 10
 
 
+@label_on_mock
 def apply_force(
     model_name: str,
-    force: Optional[Dict[str, float]] = None,
-    torque: Optional[Dict[str, float]] = None,
+    force: dict[str, float] | None = None,
+    torque: dict[str, float] | None = None,
     duration: float = 0.1,
-    world: str = "default",
+    world: str | None = None,
 ) -> OperationResult:
     """
     Apply a force and/or torque to a model for a short duration.
@@ -923,11 +973,13 @@ def apply_force(
             "force": {"x": fx, "y": fy, "z": fz},
             "torque": {"x": tx, "y": ty, "z": tz},
             "duration_sec": duration,
-            "world": world,
+            "world": world or GazeboConfig.from_environment().world_name,
         }
 
         if use_real_gazebo():
             bridge = get_bridge()
+            if world is None:
+                result_data["world"] = bridge.world
             success = bridge.apply_wrench(
                 model_name=model_name,
                 force=(fx, fy, fz),
@@ -950,6 +1002,9 @@ def apply_force(
                     ],
                 )
         else:
+            r = unavailable("apply_force")
+            if r is not None:
+                return r
             return OperationResult(
                 success=True,
                 data={**result_data, "applied": False, "note": "Mock mode - Gazebo not available"},
@@ -966,7 +1021,7 @@ def apply_force(
         )
 
 
-def _get_mock_models() -> List[Dict[str, Any]]:
+def _get_mock_models() -> list[dict[str, Any]]:
     """Get mock models for fallback when Gazebo is not available."""
     return [
         {

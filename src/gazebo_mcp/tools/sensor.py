@@ -3,7 +3,7 @@ Lean one-shot sensor tools (P2).
 
 Framework-agnostic async functions that wrap the GazeboBridgeNode sensor surface
 (``list_sensors`` / ``sensor_snapshot`` / ``sensor_camera_image``) and return a
-structured ``OperationResult``. The FastMCP app (``gz_mcp_server.server.app``)
+structured ``OperationResult``. The FastMCP app (``gazebo_mcp.server.app``)
 delegates its ``@mcp.tool`` sensor_* functions to these; the camera wrapper
 re-encodes the base64 image into a FastMCP ``Image`` content block.
 
@@ -27,8 +27,10 @@ Resolution / payload caps (clean, testable contract):
 
 import base64
 
-from gazebo_mcp.tools._bridge_helper import get_bridge
+from gazebo_mcp.tools._bridge_helper import get_bridge, resolve_world
+from gazebo_mcp.tools._errors import fail, too_many_steps
 from gazebo_mcp.utils import OperationResult
+from gazebo_mcp.utils.exceptions import GazeboTimeoutError
 
 _SENSOR_OP_FAILED = "SENSOR_OP_FAILED"
 
@@ -46,7 +48,7 @@ _CONCISE_SENSOR_KEYS = ("name", "topic", "type", "health")
 
 async def sensor_list(
     sensor_type: str | None = None,
-    world: str = "default",
+    world: str | None = None,
     response_format: str = "detailed",
 ) -> OperationResult:
     """List sensors in the world, optionally filtered by ``sensor_type``.
@@ -63,8 +65,9 @@ async def sensor_list(
     hard contract).
     """
     try:
+        world = resolve_world(world)
         b = get_bridge()
-        sensors = await b.list_sensors(world)
+        sensors = await b.list_sensors(world=world)
         if sensor_type is not None:
             sensors = [s for s in sensors if s.get("type") == sensor_type]
         if response_format == "concise":
@@ -76,24 +79,25 @@ async def sensor_list(
             data={"sensors": sensors, "count": len(sensors), "world": world},
         )
     except Exception as e:  # noqa: BLE001 — surface as structured failure
-        return OperationResult(success=False, error=str(e), error_code=_SENSOR_OP_FAILED)
+        return fail(e, _SENSOR_OP_FAILED)
 
 
-async def sensor_snapshot(topic: str, world: str = "default") -> OperationResult:
+async def sensor_snapshot(topic: str, world: str | None = None) -> OperationResult:
     """Return the latest sample for the sensor publishing on ``topic``.
 
     The sample shape is backend-dependent and callers branch on ``data["typed"]``:
       - MOCK backend: a deterministic TYPED dict (``"typed": True``) with
         per-sensor-type fields.
-      - MODERN backend: a RAW gz-text echo (``{"format": "gz-text", "raw": ...,
-        "typed": False}``); typed parsing is DEFERRED to P2-real.
+      - MODERN backend: ``{"format": "gz-json", "sample": ..., "typed": True}``, or
+        ``{"format": "gz-text", "raw": ..., "typed": False}`` when it is not JSON.
 
     An unknown topic (``KeyError`` from the bridge) maps to
     ``error_code="UNKNOWN_TOPIC"``.
     """
     try:
+        world = resolve_world(world)
         b = get_bridge()
-        sample = await b.sensor_snapshot(topic, world)
+        sample = await b.sensor_snapshot(topic, world=world)
         return OperationResult(success=True, data=sample)
     except KeyError:
         return OperationResult(
@@ -103,38 +107,59 @@ async def sensor_snapshot(topic: str, world: str = "default") -> OperationResult
             suggestions=["List available sensors with sensor_list to find a valid topic"],
         )
     except Exception as e:  # noqa: BLE001
-        return OperationResult(success=False, error=str(e), error_code=_SENSOR_OP_FAILED)
+        return fail(e, _SENSOR_OP_FAILED)
+
+
+def _advanced(steps_completed: int, iterations: int | None) -> dict:
+    return {"steps_completed": steps_completed, "observed_at_iterations": iterations}
+
+
+def _world_advanced(e: Exception) -> dict | None:
+    """What the bridge recorded about steps taken before ``e``, else ``None``."""
+    if not hasattr(e, "steps_completed"):
+        return None
+    return _advanced(e.steps_completed, e.observed_at_iterations)
 
 
 async def sensor_camera_image(
     topic: str,
     resolution: str = "640x480",
     quality: int = 60,
-    world: str = "default",
+    step: int = 0,
+    world: str | None = None,
 ) -> OperationResult:
     """Return a one-shot encoded camera image as base64.
+
+    ``step=0`` reads a running world (a paused one returns WORLD_PAUSED);
+    ``step>0`` advances exactly that many steps, captures, and leaves the world
+    paused. No new frame within those steps (of which at most the last 10000 are
+    recorded) is NO_FRAME_CAPTURED. A failure after stepping reports
+    ``steps_completed`` and ``observed_at_iterations``.
 
     Validation (before the bridge is touched):
       - ``resolution`` not in "WxH" form    -> INVALID_RESOLUTION
       - width or height <= 0                 -> INVALID_RESOLUTION
       - width or height > MAX_IMAGE_DIM      -> IMAGE_TOO_LARGE (REJECT, no cap)
+      - step < 0                             -> INVALID_ARGUMENT
 
     After encoding:
       - base64 length > MAX_IMAGE_B64_BYTES -> IMAGE_TOO_LARGE
 
     Bridge errors:
       - non-camera topic (``KeyError``)        -> NOT_A_CAMERA
-      - modern backend (``NotImplementedError``) -> NOT_IMPLEMENTED_REAL
+      - a backend without this capability      -> NOT_IMPLEMENTED
 
     ``quality`` is currently a NO-OP: the mock backend always emits a lossless
     PNG, so the quality hint is ignored. It is reserved for the real backend's
     JPEG encoding path (deferred).
 
     On success ``data`` = {"format", "width", "height", "bytes_b64",
-    "image_b64"} plus ``synthetic``/``backend`` when the mock backend marks the
-    frame as a synthetic solid-color fill.
+    "image_b64"} plus, when the backend reports them, ``synthetic``, ``backend``,
+    ``source_width``, ``source_height``, ``frame_sim_time`` and
+    ``observed_at_iterations``.
     """
     try:
+        world = resolve_world(world)
         # Parse + validate resolution BEFORE any bridge call.
         try:
             w_str, h_str = resolution.lower().split("x")
@@ -166,8 +191,21 @@ async def sensor_camera_image(
                 suggestions=[f"Request a resolution with each dimension <= {MAX_IMAGE_DIM} px"],
             )
 
+        if step < 0:
+            return OperationResult(
+                success=False,
+                error=f"step must be >= 0, got {step}",
+                error_code="INVALID_ARGUMENT",
+                suggestions=["Pass step=0 for a plain read, or a positive number of steps"],
+            )
+        if refusal := too_many_steps(step):
+            return refusal
+
         b = get_bridge()
-        img = await b.sensor_camera_image(topic, resolution, quality, world)
+        backend = getattr(getattr(b, "adapter", None), "get_backend_name", lambda: None)()
+        if step and backend in ("classic", "sim_interfaces"):
+            raise NotImplementedError(f"stepped camera capture is not available on {backend}")
+        img = await b.sensor_camera_image(topic, resolution, quality, world=world, step=step)
 
         b64 = base64.b64encode(img["data"]).decode()
         # MAX_IMAGE_B64_BYTES is a DEFENSIVE guard for the real backend's frames;
@@ -177,7 +215,8 @@ async def sensor_camera_image(
                 success=False,
                 error=f"encoded image exceeds {MAX_IMAGE_B64_BYTES} byte cap",
                 error_code="IMAGE_TOO_LARGE",
-                suggestions=["Request a smaller resolution or lower quality"],
+                suggestions=["Request a smaller resolution"],
+                data=_advanced(step, img.get("observed_at_iterations")) if step else None,
             )
 
         data = {
@@ -189,10 +228,16 @@ async def sensor_camera_image(
         }
         # Propagate the synthetic/backend markers so an agent/vision consumer can
         # tell a mock solid-color fill from a real rendered frame.
-        if "synthetic" in img:
-            data["synthetic"] = img["synthetic"]
-        if "backend" in img:
-            data["backend"] = img["backend"]
+        for key in (
+            "synthetic",
+            "backend",
+            "source_width",
+            "source_height",
+            "frame_sim_time",
+            "observed_at_iterations",
+        ):
+            if key in img:
+                data[key] = img[key]
 
         return OperationResult(success=True, data=data)
     except KeyError:
@@ -204,14 +249,26 @@ async def sensor_camera_image(
                 "Use sensor_list to find a camera topic (e.g. '/camera/image_raw')",
             ],
         )
-    except NotImplementedError:
-        return OperationResult(
-            success=False,
-            error="camera image capture is not yet implemented on the real backend",
-            error_code="NOT_IMPLEMENTED_REAL",
-            suggestions=[
-                "Run with GAZEBO_BACKEND=mock to exercise the deterministic camera path",
-            ],
-        )
+    except GazeboTimeoutError as e:
+        # Other timeouts (statistics, services) keep their own cause.
+        if step > 0 and "capture a camera frame" in e.message:
+            recorded = getattr(e, "recorded_steps", step)
+            if recorded < step:
+                error = (
+                    f"no frame: of the {step} steps only the last {recorded} steps are "
+                    "recorded, so a camera with a longer period cannot be captured"
+                )
+                hint = "Use a larger step size (world_set_physics) or a faster camera"
+            else:
+                error = f"no frame within {step} steps; pass a larger step"
+                hint = "Pass at least sensor period / step size, e.g. step=100"
+            return OperationResult(
+                success=False,
+                error=error,
+                error_code="NO_FRAME_CAPTURED",
+                suggestions=[hint],
+                data=_world_advanced(e),
+            )
+        return fail(e, _SENSOR_OP_FAILED, **(_world_advanced(e) or {}))
     except Exception as e:  # noqa: BLE001
-        return OperationResult(success=False, error=str(e), error_code=_SENSOR_OP_FAILED)
+        return fail(e, _SENSOR_OP_FAILED, **(_world_advanced(e) or {}))

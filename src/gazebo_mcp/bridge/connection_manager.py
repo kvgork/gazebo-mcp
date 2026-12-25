@@ -12,18 +12,18 @@ Manages ROS2 node lifecycle, connection state, and health monitoring:
 This is a CRITICAL component - all ROS2 communication goes through this manager.
 """
 
-import time
 import threading
-from enum import Enum
-from typing import Optional, Callable
+import time
+from collections.abc import Callable
 from contextlib import contextmanager
+from enum import Enum
 
-from ..utils.exceptions import (
-    ROS2NotConnectedError,
-    ROS2ConnectionLostError,
-    ROS2NodeError
-)
+from ..utils.exceptions import ROS2ConnectionLostError, ROS2NodeError, ROS2NotConnectedError
 from ..utils.logger import get_logger
+
+# Every manager uses rclpy's default context. It may be initialised only once and
+# is never shut down here: that would break the other managers of this process.
+_init_lock = threading.Lock()
 
 
 class ConnectionState(Enum):
@@ -81,9 +81,10 @@ class ConnectionManager:
         self._context = None
         self._node = None
         self._executor = None
+        self._executor_thread: threading.Thread | None = None
 
         self._reconnect_count = 0
-        self._health_check_thread: Optional[threading.Thread] = None
+        self._health_check_thread: threading.Thread | None = None
         self._health_check_stop = threading.Event()
 
         self._on_connected_callbacks = []
@@ -105,7 +106,7 @@ class ConnectionManager:
             if self._state != new_state:
                 old_state = self._state
                 self._state = new_state
-                self.logger.info(f"Connection state changed", old=old_state.value, new=new_state.value)
+                self.logger.info("Connection state changed", old=old_state.value, new=new_state.value)
 
                 # Trigger callbacks:
                 if new_state == ConnectionState.CONNECTED:
@@ -176,8 +177,9 @@ class ConnectionManager:
                     ) from e
 
                 # Initialize ROS2 context:
-                if not rclpy.ok():
-                    rclpy.init()
+                with _init_lock:
+                    if not rclpy.ok():
+                        rclpy.init()
 
                 self._context = rclpy.get_default_context()
 
@@ -207,6 +209,7 @@ class ConnectionManager:
                 return True
 
             except Exception as e:
+                self._release()
                 self.state = ConnectionState.ERROR
                 self.logger.exception("Failed to connect to ROS2", error=str(e))
                 raise ROS2NodeError(self.node_name, f"Connection failed: {e}") from e
@@ -215,7 +218,8 @@ class ConnectionManager:
         """
         Disconnect from ROS2.
 
-        Cleanly shuts down the ROS2 node, executor, and context.
+        Shuts down this manager's executor and destroys its node. The ROS2
+        context is shared by every manager in the process and stays up.
 
         Example:
             >>> manager.disconnect()
@@ -228,38 +232,31 @@ class ConnectionManager:
             try:
                 # Stop health monitoring:
                 self._stop_health_monitoring()
-
-                # Stop executor:
-                if self._executor:
-                    self._executor.shutdown()
-                    self._executor = None
-
-                # Destroy node:
-                if self._node:
-                    try:
-                        import rclpy
-                        self._node.destroy_node()
-                        self._node = None
-                        self.logger.info("Destroyed ROS2 node", node=self.node_name)
-                    except Exception as e:
-                        self.logger.error("Error destroying node", error=str(e))
-
-                # Shutdown context:
-                if self._context:
-                    try:
-                        import rclpy
-                        if rclpy.ok():
-                            rclpy.shutdown()
-                        self._context = None
-                    except Exception as e:
-                        self.logger.error("Error shutting down ROS2", error=str(e))
-
+                self._release()
                 self.state = ConnectionState.DISCONNECTED
                 self.logger.log_ros2_connection("disconnected", node=self.node_name)
 
             except Exception as e:
                 self.logger.exception("Error during disconnect", error=str(e))
                 self.state = ConnectionState.ERROR
+
+    def _release(self):
+        """Stop the executor and destroy the node, whichever of them exist."""
+        if self._executor:
+            self._executor.shutdown()
+            self._executor = None
+            # A daemon thread still inside rclpy when the process ends aborts it.
+            if self._executor_thread is not None:
+                self._executor_thread.join(timeout=2.0)
+                self._executor_thread = None
+        if self._node:
+            try:
+                self._node.destroy_node()
+                self._node = None
+                self.logger.info("Destroyed ROS2 node", node=self.node_name)
+            except Exception as e:
+                self.logger.error("Error destroying node", error=str(e))
+        self._context = None
 
     def reconnect(self) -> bool:
         """
@@ -335,7 +332,11 @@ class ConnectionManager:
             return
 
         self._health_check_stop.set()
-        if self._health_check_thread.is_alive():
+        # reconnect() disconnects from the health thread itself.
+        if (
+            self._health_check_thread.is_alive()
+            and self._health_check_thread is not threading.current_thread()
+        ):
             self._health_check_thread.join(timeout=2.0)
         self._health_check_thread = None
         self.logger.debug("Stopped health monitoring")

@@ -28,17 +28,12 @@ import os
 import shutil
 import signal
 import subprocess
-import sys
 import time
-from pathlib import Path
 
 import pytest
 
 pytestmark = pytest.mark.gazebo
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 SERVICE_NS = "/gz_server"
 WORLD_SDF = (
@@ -147,6 +142,7 @@ def test_backend_selected_adapter_is_sim_interfaces(sim_iface_bridge):
 def test_sim_get_features_tool_reports_sim_interfaces_backend(sim_iface_bridge):
     """The sim_get_features tool reads the live backend name off the bridge."""
     import anyio
+
     from gazebo_mcp.tools import sim
 
     res = anyio.run(sim.sim_get_features)
@@ -162,6 +158,7 @@ def test_sim_tools_route_spawn_step_delete_through_rep2018(sim_iface_bridge):
     UPDATE, so each mutation is followed by a step() to apply it while paused.
     """
     import anyio
+
     from gazebo_mcp.tools import sim
 
     adapter = sim_iface_bridge.adapter
@@ -188,6 +185,7 @@ def test_gz_specific_op_degrades_honestly_under_sim_interfaces(sim_iface_bridge)
     sim_interfaces backend it must fail honestly (non-throwing OperationResult),
     never silently succeed."""
     import anyio
+
     from gazebo_mcp.tools import sensor
 
     res = anyio.run(lambda: sensor.sensor_list(world="empty"))

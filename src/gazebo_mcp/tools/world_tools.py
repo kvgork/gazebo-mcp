@@ -5,13 +5,14 @@ Provides functions for loading, saving, and managing Gazebo world files and prop
 """
 
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Any
 
+from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.tools._honesty import mock_only
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboMCPError
-from gazebo_mcp.utils.validators import validate_file_path, validate_positive
 from gazebo_mcp.utils.logger import get_logger
-from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.utils.validators import validate_file_path, validate_positive
 
 __all__ = ["load_world", "save_world", "get_world_properties", "set_world_property", "set_gravity"]
 
@@ -52,7 +53,7 @@ def load_world(world_file_path: str) -> OperationResult:
                 ],
             )
 
-        _logger.info(f"Validated world file", path=str(world_path))
+        _logger.info("Validated world file", path=str(world_path))
 
         # Return instructions for loading:
         return OperationResult(
@@ -85,6 +86,7 @@ The MCP server will automatically reconnect when Gazebo is ready.
         return OperationResult(success=False, error=f"Failed to load world: {e}", error_code="WORLD_LOAD_ERROR")
 
 
+@mock_only("the world is not saved; use world_save")
 def save_world(output_path: str) -> OperationResult:
     """
     Save current Gazebo world state to SDF file.
@@ -158,6 +160,7 @@ Note: World saving via MCP will be implemented in a future update.
         return OperationResult(success=False, error=f"Failed to save world: {e}", error_code="WORLD_SAVE_ERROR")
 
 
+@mock_only("properties are hardcoded; use world_get_stats")
 def get_world_properties() -> OperationResult:
     """
     Get Gazebo world properties (physics settings, gravity, etc.).
@@ -194,6 +197,7 @@ def get_world_properties() -> OperationResult:
         )
 
 
+@mock_only("the property is not changed; edit the world SDF")
 def set_world_property(property_name: str, value: Any) -> OperationResult:
     """
     Set a Gazebo world property.
@@ -262,6 +266,7 @@ Note: Some properties can only be set before Gazebo starts.
 # Helper functions:
 
 
+@mock_only("gravity is not changed; set <gravity> in the world SDF")
 def set_gravity(
     x: float = 0.0,
     y: float = 0.0,
@@ -308,7 +313,7 @@ def set_gravity(
                         "Add the snippet below to your world SDF and relaunch Gazebo."
                     ),
                     "sdf_snippet": sdf_snippet,
-                    "restart_command": f"gz sim /path/to/world.sdf",
+                    "restart_command": "gz sim /path/to/world.sdf",
                 },
             )
         else:
@@ -334,7 +339,7 @@ def set_gravity(
         )
 
 
-def _get_mock_world_properties() -> Dict[str, Any]:
+def _get_mock_world_properties() -> dict[str, Any]:
     """Get mock world properties for fallback."""
     return {
         "world_name": "default",

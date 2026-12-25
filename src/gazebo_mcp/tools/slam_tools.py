@@ -9,20 +9,16 @@ All tools operate in a deterministic mock mode when not connected to a real
 Gazebo/ROS2 stack, so they can be exercised without a running simulator.
 """
 
-from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
 
+from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
+from gazebo_mcp.tools._honesty import mock_only
 from gazebo_mcp.utils import OperationResult
 from gazebo_mcp.utils.exceptions import GazeboMCPError
+from gazebo_mcp.utils.logger import get_logger
 from gazebo_mcp.utils.validators import (
     validate_entity_name,
-    validate_positive,
-    validate_non_negative,
-    validate_response_format,
-    validate_position,
 )
-from gazebo_mcp.utils.logger import get_logger
-from gazebo_mcp.tools._bridge_helper import get_bridge, use_real_gazebo
 
 __all__ = [
     "start_slam",
@@ -37,7 +33,7 @@ _logger = get_logger("slam_tools")
 
 # Module-level state dicts (resettable in tests):
 _slam_state: dict = {"active": False}
-_maps: Dict[str, dict] = {}
+_maps: dict[str, dict] = {}
 _localization_state: dict = {"active": False}
 
 # Valid enum sets:
@@ -51,6 +47,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+@mock_only("SLAM is not integrated; no session, map or localization is real")
 def start_slam(
     backend: str = "slam_toolbox",
     robot: str = None,
@@ -93,7 +90,7 @@ def start_slam(
         slam_id = f"slam_{backend}_1"
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real-mode SLAM launch not yet implemented — using mock result",
                 backend=backend,
@@ -150,6 +147,7 @@ def start_slam(
         )
 
 
+@mock_only("SLAM is not integrated; no session, map or localization is real")
 def save_slam_map(
     map_name: str,
     output_path: str = None,
@@ -195,7 +193,7 @@ def save_slam_map(
         overwritten = map_name in _maps
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real-mode map save not yet implemented — using mock result",
                 map_name=map_name,
@@ -253,6 +251,7 @@ def save_slam_map(
         )
 
 
+@mock_only("SLAM is not integrated; no session, map or localization is real")
 def load_slam_map(
     map_path: str,
     response_format: str = "concise",
@@ -291,7 +290,7 @@ def load_slam_map(
         }
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real-mode map load not yet implemented — using mock result",
                 map_path=map_path,
@@ -338,6 +337,7 @@ def load_slam_map(
         )
 
 
+@mock_only("SLAM is not integrated; no session, map or localization is real")
 def localize_robot(
     method: str = "amcl",
     initial_pose: dict = None,
@@ -381,7 +381,7 @@ def localize_robot(
         covariance = [0.25, 0.0, 0.0, 0.0, 0.0, 0.0685]
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real-mode localization not yet implemented — using mock result",
                 method=method,
@@ -435,6 +435,7 @@ def localize_robot(
         )
 
 
+@mock_only("SLAM is not integrated; no session, map or localization is real")
 def get_localization_quality(response_format: str = "concise") -> OperationResult:
     """
     Assess the quality of the current localization estimate.
@@ -466,7 +467,7 @@ def get_localization_quality(response_format: str = "concise") -> OperationResul
             quality = "poor"
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real-mode localization quality not yet implemented — using mock result"
             )
@@ -514,6 +515,7 @@ def get_localization_quality(response_format: str = "concise") -> OperationResul
         )
 
 
+@mock_only("SLAM is not integrated; no session, map or localization is real")
 def detect_loop_closure(response_format: str = "concise") -> OperationResult:
     """
     Detect loop closures in the current SLAM session.
@@ -553,7 +555,7 @@ def detect_loop_closure(response_format: str = "concise") -> OperationResult:
         method = "visual_bag_of_words"
 
         if use_real_gazebo():
-            bridge = get_bridge()
+            get_bridge()
             _logger.warning(
                 "Real-mode loop closure detection not yet implemented — using mock result"
             )

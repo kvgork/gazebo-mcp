@@ -4,14 +4,9 @@ Unit tests for geometry module.
 Tests geometric calculations and conversions.
 """
 
-import pytest
 import math
-from pathlib import Path
-import sys
 
-# Add project to path
-PROJECT_ROOT = Path(__file__).parents[2]
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
+import pytest
 
 from gazebo_mcp.utils import geometry
 

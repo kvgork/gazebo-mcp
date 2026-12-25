@@ -6,16 +6,16 @@ environment variable support, and multiple environment profiles.
 """
 
 import os
-from pathlib import Path
-from typing import Optional, Dict, Any, List
 from enum import Enum
+from pathlib import Path
+from typing import Any
 
 try:
     from pydantic import BaseModel, Field, validator
     from pydantic_settings import BaseSettings
 except ImportError:
     # Fallback for older pydantic versions
-    from pydantic import BaseModel, Field, validator, BaseSettings
+    from pydantic import BaseModel, BaseSettings, Field, validator
 
 import yaml
 
@@ -147,12 +147,12 @@ class MCPServerConfig(BaseModel):
         description="MCP protocol (stdio/http)"
     )
 
-    http_host: Optional[str] = Field(
+    http_host: str | None = Field(
         default="127.0.0.1",
         description="HTTP server host (if protocol=http)"
     )
 
-    http_port: Optional[int] = Field(
+    http_port: int | None = Field(
         default=8080,
         ge=1024,
         le=65535,
@@ -205,7 +205,7 @@ class PerformanceConfig(BaseModel):
         description="Cache TTL (seconds)"
     )
 
-    max_memory_mb: Optional[int] = Field(
+    max_memory_mb: int | None = Field(
         default=None,
         ge=100,
         description="Maximum memory usage (MB)"
@@ -232,7 +232,7 @@ class LoggingConfig(BaseModel):
         description="Log message format"
     )
 
-    file: Optional[Path] = Field(
+    file: Path | None = Field(
         default=None,
         description="Log file path (None for stdout only)"
     )
@@ -319,13 +319,13 @@ class GazeboMCPConfig(BaseSettings):
         if not path.exists():
             raise FileNotFoundError(f"Configuration file not found: {path}")
 
-        with open(path, "r") as f:
+        with open(path) as f:
             data = yaml.safe_load(f)
 
         return cls(**data)
 
     @classmethod
-    def from_env(cls, env: Optional[Environment] = None) -> "GazeboMCPConfig":
+    def from_env(cls, env: Environment | None = None) -> "GazeboMCPConfig":
         """
         Load configuration for specific environment.
 
@@ -360,7 +360,7 @@ class GazeboMCPConfig(BaseSettings):
         # Use defaults
         return cls(environment=env)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """
         Convert configuration to dictionary.
 
@@ -381,7 +381,7 @@ class GazeboMCPConfig(BaseSettings):
 
 
 # Global configuration instance
-_config: Optional[GazeboMCPConfig] = None
+_config: GazeboMCPConfig | None = None
 
 
 def get_config() -> GazeboMCPConfig:
@@ -412,7 +412,7 @@ def set_config(config: GazeboMCPConfig) -> None:
     _config = config
 
 
-def reload_config(env: Optional[Environment] = None) -> GazeboMCPConfig:
+def reload_config(env: Environment | None = None) -> GazeboMCPConfig:
     """
     Reload configuration from files/environment.
 

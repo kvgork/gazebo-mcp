@@ -24,7 +24,6 @@ Two live bugs this test guards against regressing:
 import os
 import shutil
 import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -32,9 +31,6 @@ import pytest
 
 pytestmark = pytest.mark.gazebo
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 WORLD = "empty"
 BOX_SDF = (
@@ -102,8 +98,9 @@ def live_modern_adapter():
                 break
             time.sleep(0.5)
         else:
-            node.destroy_node(); rclpy.shutdown()
-            pytest.skip("bridge did not expose /world/{}/create in time".format(WORLD))
+            node.destroy_node()
+            rclpy.shutdown()
+            pytest.skip(f"bridge did not expose /world/{WORLD}/create in time")
 
         from gazebo_mcp.bridge.adapters.modern_adapter import ModernGazeboAdapter
         adapter = ModernGazeboAdapter(node, default_world=WORLD, timeout=8.0)
@@ -126,6 +123,7 @@ def live_modern_adapter():
 def test_p0b_real_spawn_step_pose(live_modern_adapter):
     """spawn box@(1,2,0.5) -> step(10) -> pose readback resolves by name."""
     import anyio
+
     from gazebo_mcp.bridge.gazebo_interface import EntityPose
 
     adapter, _node = live_modern_adapter

@@ -2,17 +2,17 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>gazebo_mcp</name>
-  <version>0.2.0</version>
+  <version>0.4.0</version>
   <description>ROS2 Model Context Protocol Server for Gazebo Simulation</description>
 
-  <maintainer email="koen@example.com">Koen</maintainer>
+  <maintainer email="gorkom.projects@gmail.com">Koen van Gorkom</maintainer>
   <license>MIT</license>
 
   <url type="website">https://github.com/kvgork/gazebo-mcp</url>
   <url type="bugtracker">https://github.com/kvgork/gazebo-mcp/issues</url>
   <url type="repository">https://github.com/kvgork/gazebo-mcp</url>
 
-  <author>Koen</author>
+  <author>Koen van Gorkom</author>
 
   <!-- Build tool dependencies -->
   <buildtool_depend>ament_cmake</buildtool_depend>

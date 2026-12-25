@@ -25,7 +25,7 @@ does not define them). ``sim_get_features`` reports the live backend name via
 ``backend``.
 
 Strictly optional / non-default: these functions are always importable, but the
-FastMCP app (``gz_mcp_server.server.app``) only registers them as ``@mcp.tool``
+FastMCP app (``gazebo_mcp.server.app``) only registers them as ``@mcp.tool``
 wrappers when ``GAZEBO_SIM_TOOLS=1`` (see ``build_app()``), so they never
 appear in the default tool surface.
 
@@ -33,9 +33,12 @@ Each function is non-throwing: any exception is captured into
 ``OperationResult(success=False, ...)``.
 """
 
+import asyncio
+
 from gazebo_mcp.tools import scene as _scene
 from gazebo_mcp.tools import world as _world
-from gazebo_mcp.tools._bridge_helper import get_bridge
+from gazebo_mcp.tools._bridge_helper import get_bridge, resolve_world
+from gazebo_mcp.tools._errors import fail
 from gazebo_mcp.utils import OperationResult
 
 _SIM_OP_FAILED = "SIM_OP_FAILED"
@@ -51,7 +54,7 @@ async def sim_spawn(
     qy: float = 0.0,
     qz: float = 0.0,
     qw: float = 1.0,
-    world: str = "default",
+    world: str | None = None,
 ) -> OperationResult:
     """Spawn an entity — REP-2018 ``spawn_entity`` shim over ``scene_spawn``."""
     return await _scene.scene_spawn(
@@ -59,32 +62,36 @@ async def sim_spawn(
     )
 
 
-async def sim_delete(name: str, world: str = "default") -> OperationResult:
+async def sim_delete(name: str, world: str | None = None) -> OperationResult:
     """Delete an entity — REP-2018 ``delete_entity`` shim over ``scene_remove``."""
     return await _scene.scene_remove(name=name, world=world)
 
 
-async def sim_reset(world: str = "default") -> OperationResult:
+async def sim_reset(world: str | None = None) -> OperationResult:
     """Reset the world to its initial state — REP-2018 ``reset_simulation`` shim.
 
-    Delegates to the bridge's ``reset_world`` (models + physics reset), which is
-    a synchronous (internally-marshalled) call, mirroring the scene_* wrappers'
-    non-await pattern for the bridge's sync entity/reset surface.
+    Delegates to the bridge's synchronous ``reset_simulation`` (the full reset:
+    Modern Gazebo ignores a models-only one) in a worker thread. A reset the
+    bridge reports as failed is a failure here.
     """
     try:
+        world = resolve_world(world)
         b = get_bridge()
-        ok = b.reset_world(world=world)
-        return OperationResult(success=True, data={"reset": ok, "world": world})
+        ok = await asyncio.to_thread(b.reset_simulation, world=world)
+        data = {"reset": ok, "world": world}
+        if not ok:
+            return fail(RuntimeError(f"world '{world}' was not reset"), _SIM_OP_FAILED, **data)
+        return OperationResult(success=True, data=data)
     except Exception as e:  # noqa: BLE001
-        return OperationResult(success=False, error=str(e), error_code=_SIM_OP_FAILED)
+        return fail(e, _SIM_OP_FAILED)
 
 
-async def sim_step(steps: int = 1, world: str = "default") -> OperationResult:
+async def sim_step(steps: int = 1, world: str | None = None) -> OperationResult:
     """Advance the simulation — REP-2018 ``step`` shim over ``world_step``."""
     return await _world.world_step(steps=steps, world=world)
 
 
-async def sim_get_features(world: str = "default") -> OperationResult:
+async def sim_get_features(world: str | None = None) -> OperationResult:
     """Static capability report — no bridge mutation.
 
     Reports the REP-2018 ``simulation_interfaces`` operations this shim
@@ -99,6 +106,11 @@ async def sim_get_features(world: str = "default") -> OperationResult:
 
     Non-throwing and safe even with no world/backend reachable.
     """
+    try:
+        world = resolve_world(world)
+    except Exception as e:  # noqa: BLE001
+        return fail(e, _SIM_OP_FAILED)
+
     backend = "unknown"
     try:
         b = get_bridge()

@@ -18,15 +18,8 @@ singleton per-test so each test runs against a fresh empty mock world.
 ``get_bridge()`` call time, so per-test env setting is sufficient.
 """
 
-import sys
-from pathlib import Path
-
 import anyio
 import pytest
-
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from gazebo_mcp.tools import actuate as actuate_tools
 from gazebo_mcp.tools import scene as scene_tools
@@ -47,6 +40,8 @@ def _force_mock_backend(monkeypatch):
     of any path a prior test configured.
     """
     monkeypatch.setenv("GAZEBO_BACKEND", "mock")
+    # The mock read-back helpers default to "default"; the tools to the configured world.
+    monkeypatch.setenv("GAZEBO_WORLD_NAME", "default")
     import gazebo_mcp.tools._bridge_helper as bh
 
     bh._bridge_node = None

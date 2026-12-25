@@ -12,21 +12,19 @@ Provides validation functions for common parameter types:
 Raises appropriate exceptions with helpful messages when validation fails.
 """
 
-import re
-from typing import Optional, List, Tuple, Union
-from pathlib import Path
 import math
+import re
+from pathlib import Path
 
 from .exceptions import InvalidParameterError, MissingParameterError
-
 
 # Coordinate validation:
 
 def validate_coordinate(
     value: float,
     name: str,
-    min_value: Optional[float] = None,
-    max_value: Optional[float] = None
+    min_value: float | None = None,
+    max_value: float | None = None
 ) -> float:
     """
     Validate a coordinate value.
@@ -88,9 +86,9 @@ def validate_position(
     x: float,
     y: float,
     z: float,
-    min_coord: Optional[float] = None,
-    max_coord: Optional[float] = None
-) -> Tuple[float, float, float]:
+    min_coord: float | None = None,
+    max_coord: float | None = None
+) -> tuple[float, float, float]:
     """
     Validate a 3D position.
 
@@ -149,7 +147,7 @@ def validate_orientation(
     pitch: float,
     yaw: float,
     radians: bool = True
-) -> Tuple[float, float, float]:
+) -> tuple[float, float, float]:
     """
     Validate Euler angles orientation.
 
@@ -171,7 +169,7 @@ def validate_orientation(
     return (roll, pitch, yaw)
 
 
-def validate_quaternion(x: float, y: float, z: float, w: float) -> Tuple[float, float, float, float]:
+def validate_quaternion(x: float, y: float, z: float, w: float) -> tuple[float, float, float, float]:
     """
     Validate a quaternion.
 
@@ -376,7 +374,7 @@ def validate_timeout(timeout: float, min_timeout: float = 0.1, max_timeout: floa
     return float(timeout)
 
 
-def validate_positive(value: Union[int, float], name: str) -> Union[int, float]:
+def validate_positive(value: int | float, name: str) -> int | float:
     """
     Validate that a value is positive.
 
@@ -402,7 +400,7 @@ def validate_positive(value: Union[int, float], name: str) -> Union[int, float]:
     return value
 
 
-def validate_non_negative(value: Union[int, float], name: str) -> Union[int, float]:
+def validate_non_negative(value: int | float, name: str) -> int | float:
     """
     Validate that a value is non-negative.
 

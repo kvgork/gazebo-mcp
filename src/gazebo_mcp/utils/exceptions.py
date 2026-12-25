@@ -7,7 +7,6 @@ ROS2, Gazebo, and MCP-specific errors.
 Based on best practices from claude/skills/*/operations.py
 """
 
-from typing import Optional, List
 
 
 class GazeboMCPError(Exception):
@@ -26,9 +25,9 @@ class GazeboMCPError(Exception):
     def __init__(
         self,
         message: str,
-        error_code: Optional[str] = None,
-        suggestions: Optional[List[str]] = None,
-        example_fix: Optional[str] = None
+        error_code: str | None = None,
+        suggestions: list[str] | None = None,
+        example_fix: str | None = None
     ):
         self.message = message
         self.error_code = error_code or "UNKNOWN_ERROR"
@@ -60,7 +59,7 @@ class ActuationBoundsExceeded(GazeboMCPError):
     to the base initialiser.
     """
 
-    def __init__(self, message: str, details: Optional[dict] = None):
+    def __init__(self, message: str, details: dict | None = None):
         self.details = details or {}
         super().__init__(message, error_code="ACTUATION_BOUNDS_EXCEEDED")
 
@@ -113,7 +112,7 @@ class ROS2NodeError(ROS2Error):
             message=f"ROS2 node '{node_name}' error: {details}",
             error_code="ROS2_NODE_ERROR",
             suggestions=[
-                f"Check node status: ros2 node list",
+                "Check node status: ros2 node list",
                 f"Check node info: ros2 node info /{node_name}",
                 "Check ROS2 logs for details"
             ]
@@ -129,7 +128,7 @@ class ROS2TopicError(ROS2Error):
             error_code="ROS2_TOPIC_ERROR",
             suggestions=[
                 f"Check topic: ros2 topic info {topic_name}",
-                f"List topics: ros2 topic list",
+                "List topics: ros2 topic list",
                 f"Echo topic: ros2 topic echo {topic_name}"
             ]
         )
@@ -143,7 +142,7 @@ class ROS2ServiceError(ROS2Error):
             message=f"ROS2 service '{service_name}' error: {details}",
             error_code="ROS2_SERVICE_ERROR",
             suggestions=[
-                f"Check service: ros2 service list",
+                "Check service: ros2 service list",
                 f"Service type: ros2 service type {service_name}",
                 "Ensure Gazebo is running"
             ]
@@ -165,11 +164,11 @@ class GazeboNotRunningError(GazeboError):
             message=message,
             error_code="GAZEBO_NOT_RUNNING",
             suggestions=[
-                "Start Gazebo: ros2 launch gazebo_ros gazebo.launch.py",
-                "Check Gazebo status: ros2 topic list | grep gazebo",
-                "Check for Gazebo processes: ps aux | grep gazebo"
+                "Start a world with world_start(sdf_path=...), or run: gz sim -s -r <world.sdf>",
+                "A Gazebo started elsewhere is only visible with the same GZ_PARTITION",
+                "Without any Gazebo, set GAZEBO_BACKEND=mock"
             ],
-            example_fix="ros2 launch gazebo_ros gazebo.launch.py"
+            example_fix="world_start(sdf_path='/absolute/path/to/world.sdf')"
         )
 
 
@@ -220,6 +219,76 @@ class SimulationError(GazeboError):
         )
 
 
+class GzCliNotFoundError(GazeboError):
+    """The ``gz`` command-line tool is not available."""
+
+    def __init__(
+        self,
+        message: str = (
+            "The 'gz' command was not found. Run the server in the pixi 'sim' environment "
+            "(set GAZEBO_MCP_PIXI_ENV=sim)."
+        ),
+    ):
+        super().__init__(
+            message=message,
+            error_code="GZ_CLI_NOT_FOUND",
+            suggestions=["Set GAZEBO_MCP_PIXI_ENV=sim and restart the MCP server"]
+        )
+
+
+class WorldPausedError(GazeboError):
+    """The requested data is only published while simulation time advances."""
+
+    def __init__(
+        self,
+        message: str = "The world is paused; sensor topics publish only while sim time advances",
+        suggestion: str = "Advance the world with a step (world_step_observe) or resume it",
+    ):
+        super().__init__(message=message, error_code="WORLD_PAUSED", suggestions=[suggestion])
+
+
+class StepIncompleteError(GazeboError):
+    """A requested step did not finish before its deadline."""
+
+    def __init__(self, steps: int, iterations_reached: int):
+        self.steps = steps
+        self.iterations_reached = iterations_reached
+        super().__init__(
+            message=(
+                f"Step incomplete: {iterations_reached} of {steps} iterations reached "
+                "before the deadline; the remaining steps may still execute"
+            ),
+            error_code="STEP_INCOMPLETE",
+            suggestions=["Request fewer steps and check system load"]
+        )
+
+
+class NoContactSensorsError(GazeboMCPError, LookupError):
+    """No contact sensor topic matches, so contacts cannot be observed."""
+
+    def __init__(self, world: str, model: str | None = None):
+        target = f"model '{model}' in world '{world}'" if model else f"world '{world}'"
+        super().__init__(
+            message=f"No contact sensor topic found for {target}",
+            error_code="NO_CONTACT_SENSORS",
+            suggestions=[
+                "Add a contact sensor to the link and gz-sim-contact-system to the world"
+            ]
+        )
+
+
+class RosBridgeUnavailableError(GazeboError):
+    """A ``ros_gz`` bridge service is not available."""
+
+    def __init__(self, service: str):
+        self.service = service
+        super().__init__(
+            message=f"ROS service '{service}' is not available",
+            error_code="ROS_BRIDGE_UNAVAILABLE",
+            suggestions=["Start the ros_gz bridge, or use world_start with with_ros_bridge=true"]
+        )
+
+
 # Model Exceptions:
 
 class ModelError(GazeboMCPError):
@@ -240,7 +309,7 @@ class ModelNotFoundError(ModelError):
                 "Check GAZEBO_MODEL_PATH environment variable",
                 "Download model from gazebosim.org"
             ],
-            example_fix=f'# Use a standard model:\nspawn_model("turtlebot3_burger", x=0, y=0)'
+            example_fix='# Use a standard model:\nspawn_model("turtlebot3_burger", x=0, y=0)'
         )
 
 
@@ -330,7 +399,7 @@ class SensorDataUnavailableError(SensorError):
 class SensorTypeInvalidError(SensorError):
     """Invalid sensor type."""
 
-    def __init__(self, sensor_type: str, valid_types: List[str]):
+    def __init__(self, sensor_type: str, valid_types: list[str]):
         super().__init__(
             message=f"Invalid sensor type '{sensor_type}'",
             error_code="SENSOR_TYPE_INVALID",
@@ -382,7 +451,7 @@ class WorldSaveError(WorldError):
 class WorldInvalidError(WorldError):
     """World file is invalid."""
 
-    def __init__(self, world_name: str, validation_errors: List[str]):
+    def __init__(self, world_name: str, validation_errors: list[str]):
         errors_str = "\n  - ".join(validation_errors)
         super().__init__(
             message=f"World '{world_name}' is invalid:\n  - {errors_str}",
@@ -392,6 +461,20 @@ class WorldInvalidError(WorldError):
                 "Check SDF format documentation",
                 "Fix syntax errors"
             ]
+        )
+
+
+class WorldNotFoundError(WorldError):
+    """The named world is not running, but other worlds are."""
+
+    def __init__(self, world: str, available_worlds: list[str]):
+        self.world = world
+        self.available_worlds = list(available_worlds)
+        available = ", ".join(self.available_worlds) or "none"
+        super().__init__(
+            message=f"World '{world}' not found. Available worlds: {available}",
+            error_code="WORLD_NOT_FOUND",
+            suggestions=["Pass one of the available worlds as the 'world' argument"]
         )
 
 

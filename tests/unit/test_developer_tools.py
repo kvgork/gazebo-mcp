@@ -13,16 +13,11 @@ Functions covered:
 - profile_simulation, identify_bottlenecks
 """
 
-import pytest
 from unittest.mock import patch
 
-import sys
-from pathlib import Path
+import pytest
 
 # Add src to path:
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
 from gazebo_mcp.tools import developer_tools
 
 

@@ -1,0 +1,20 @@
+{
+  "name": "gazebo-mcp",
+  "description": "Control Gazebo simulations from Claude: start worlds, step physics, spawn and drive models, read cameras and contacts over ROS2.",
+  "version": "0.4.0",
+  "author": {
+    "name": "Koen van Gorkom",
+    "email": "gorkom.projects@gmail.com"
+  },
+  "homepage": "https://github.com/kvgork/gazebo-mcp",
+  "repository": "https://github.com/kvgork/gazebo-mcp",
+  "license": "MIT",
+  "keywords": [
+    "gazebo",
+    "ros2",
+    "robotics",
+    "simulation",
+    "mcp",
+    "testing"
+  ]
+}

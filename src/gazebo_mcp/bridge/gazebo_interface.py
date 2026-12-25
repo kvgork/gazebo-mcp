@@ -6,8 +6,8 @@ enabling runtime backend selection without code changes.
 """
 
 from abc import ABC, abstractmethod
-from typing import Optional, List, Dict, Any
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass
@@ -26,11 +26,11 @@ class EntityTwist:
 
 @dataclass
 class WorldInfo:
-    """Common world information across backends."""
+    """Common world information across backends; ``None`` means unknown."""
     name: str
-    sim_time: float
-    models: List[str]
-    paused: bool
+    sim_time: float | None
+    models: list[str]
+    paused: bool | None
 
 
 class GazeboInterface(ABC):
@@ -96,7 +96,7 @@ class GazeboInterface(ABC):
         self,
         name: str,
         world: str = "default"
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Get entity state (pose, twist).
 
@@ -114,7 +114,7 @@ class GazeboInterface(ABC):
         self,
         name: str,
         pose: EntityPose,
-        twist: Optional[EntityTwist] = None,
+        twist: EntityTwist | None = None,
         world: str = "default"
     ) -> bool:
         """
@@ -135,7 +135,7 @@ class GazeboInterface(ABC):
     async def list_entities(
         self,
         world: str = "default"
-    ) -> List[str]:
+    ) -> list[str]:
         """
         List all models in simulation.
 
@@ -233,7 +233,7 @@ class GazeboInterface(ABC):
 
     async def step(
         self, steps: int = 1, world: str = "default", progress_cb=None
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Advance the simulation by a fixed number of steps.
 
@@ -255,8 +255,8 @@ class GazeboInterface(ABC):
 
     async def set_physics(
         self,
-        step_size: Optional[float] = None,
-        rtf: Optional[float] = None,
+        step_size: float | None = None,
+        rtf: float | None = None,
         world: str = "default",
     ) -> bool:
         """
@@ -377,7 +377,7 @@ class GazeboInterface(ABC):
         model: str,
         points: list,
         world: str = "default",
-        joint_names: Optional[List[str]] = None,
+        joint_names: list[str] | None = None,
     ) -> bool:
         """
         Command a joint trajectory for a model.
@@ -404,7 +404,7 @@ class GazeboInterface(ABC):
     # serves deterministic fixtures; the modern backend reads the live graph
     # (gz topic / scene info + gz parameter services); classic raises.
 
-    async def list_sensors(self, world: str = "default") -> List[Dict[str, Any]]:
+    async def list_sensors(self, world: str = "default") -> list[dict[str, Any]]:
         """
         List sensors present in the world.
 
@@ -425,7 +425,7 @@ class GazeboInterface(ABC):
             f"list_sensors() not implemented for backend '{self.get_backend_name()}'"
         )
 
-    async def sensor_snapshot(self, topic: str, world: str = "default") -> Dict[str, Any]:
+    async def sensor_snapshot(self, topic: str, world: str = "default") -> dict[str, Any]:
         """
         Return the latest sample for the sensor publishing on ``topic``.
 
@@ -456,7 +456,7 @@ class GazeboInterface(ABC):
         resolution: str = "640x480",
         quality: int = 60,
         world: str = "default",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Return a single encoded image from the camera publishing on ``topic``.
 
@@ -476,7 +476,7 @@ class GazeboInterface(ABC):
             f"sensor_camera_image() not implemented for backend '{self.get_backend_name()}'"
         )
 
-    async def param_list(self, world: str = "default") -> List[str]:
+    async def param_list(self, world: str = "default") -> list[str]:
         """
         List available simulation parameter names.
 
@@ -490,7 +490,7 @@ class GazeboInterface(ABC):
             f"param_list() not implemented for backend '{self.get_backend_name()}'"
         )
 
-    async def param_get(self, name: str, world: str = "default") -> Dict[str, Any]:
+    async def param_get(self, name: str, world: str = "default") -> dict[str, Any]:
         """
         Get a single parameter's value.
 
@@ -522,4 +522,69 @@ class GazeboInterface(ABC):
         """
         raise NotImplementedError(
             f"param_set() not implemented for backend '{self.get_backend_name()}'"
+        )
+
+    # --- Observation (v0.4.0) ---
+    # NON-abstract: the first two are built from the primitives above, the rest
+    # raise so that a backend without them says so.
+
+    async def get_world_stats(self, world: str = "default") -> dict[str, Any]:
+        """
+        World statistics: ``sim_time``, ``real_time``, ``iterations``, ``paused``,
+        ``rtf`` and ``step_size``. Keys a backend cannot provide are ``None``.
+        """
+        info = await self.get_world_properties(world)
+        return {
+            "sim_time": info.sim_time,
+            "real_time": None,
+            "iterations": None,
+            "paused": info.paused,
+            "rtf": None,
+            "step_size": None,
+        }
+
+    async def get_entity_states(self, world: str = "default") -> dict[str, dict]:
+        """Map every entity name to ``{"position": [x,y,z], "orientation": [x,y,z,w]}``."""
+        states = {}
+        for name in await self.list_entities(world):
+            pose = (await self.get_entity_state(name, world))["pose"]
+            states[name] = {
+                "position": list(pose["position"]),
+                "orientation": list(pose["orientation"]),
+            }
+        return states
+
+    async def get_contacts(
+        self, model: str | None = None, world: str = "default"
+    ) -> dict[str, Any]:
+        """
+        Current contacts, optionally of one model.
+
+        Returns:
+            ``{"contacts": [...], "topics": [...], "observed_at_iterations": int}``
+
+        Raises:
+            LookupError: No contact sensor topic matches.
+            WorldPausedError: The world is paused.
+        """
+        raise NotImplementedError(
+            f"get_contacts() not implemented for backend '{self.get_backend_name()}'"
+        )
+
+    async def step_with_contacts(self, steps: int, world: str = "default") -> dict[str, Any]:
+        """
+        Step the world and observe contacts during the step.
+
+        Returns:
+            ``{"step": <step result>, "contacts": [...], "topics": [...]}``;
+            ``topics`` is empty when there is no contact sensor.
+        """
+        raise NotImplementedError(
+            f"step_with_contacts() not implemented for backend '{self.get_backend_name()}'"
+        )
+
+    async def get_world_sdf(self, world: str = "default") -> str:
+        """SDF text of the running world."""
+        raise NotImplementedError(
+            f"get_world_sdf() not implemented for backend '{self.get_backend_name()}'"
         )

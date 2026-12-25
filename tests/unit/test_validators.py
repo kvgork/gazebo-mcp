@@ -4,13 +4,9 @@ Unit tests for validators module.
 Tests all validation functions for input sanitization and error handling.
 """
 
-import pytest
 from pathlib import Path
-import sys
 
-# Add project to path
-PROJECT_ROOT = Path(__file__).parents[2]
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
+import pytest
 
 from gazebo_mcp.utils import validators
 from gazebo_mcp.utils.exceptions import InvalidParameterError, MissingParameterError

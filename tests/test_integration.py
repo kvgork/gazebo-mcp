@@ -9,10 +9,9 @@ Run with:
     pytest tests/test_integration.py -v --with-gazebo      # With Gazebo running
 """
 
-import pytest
 import time
-from unittest.mock import Mock, patch, MagicMock
 
+import pytest
 
 # Test ConnectionManager without ROS2:
 
@@ -378,7 +377,6 @@ def test_list_models_filtered_format():
 def test_spawn_model_validation():
     """Test spawn_model parameter validation."""
     from gazebo_mcp.tools.model_management import spawn_model
-    from gazebo_mcp.utils.exceptions import InvalidParameterError
 
     # Invalid model name (starts with number):
     result = spawn_model("123_invalid")
@@ -422,7 +420,7 @@ def test_spawn_delete_model_real_gazebo(gazebo_available):
     if not gazebo_available:
         pytest.skip("Gazebo not available")
 
-    from gazebo_mcp.tools.model_management import spawn_model, delete_model, get_model_state
+    from gazebo_mcp.tools.model_management import delete_model, get_model_state, spawn_model
 
     # Spawn a test box:
     result = spawn_model(

@@ -25,29 +25,21 @@ session-manager task group. The ``_UvicornServer`` harness + ``progress_callback
 """
 
 import json
-import sys
-from pathlib import Path
 
 import anyio
+import mcp.types as types
 import pytest
+from mcp.client.session import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-import mcp.types as types  # noqa: E402
-from mcp.client.session import ClientSession  # noqa: E402
-from mcp.client.streamable_http import streamablehttp_client  # noqa: E402
-
-from gz_mcp_server.server.app import build_app  # noqa: E402
-
-from gazebo_mcp.bridge.gazebo_bridge_node import GazeboBridgeNode  # noqa: E402
-from gazebo_mcp.bridge.gazebo_interface import EntityPose  # noqa: E402
-from gazebo_mcp.bridge.adapters.mock_adapter import MockGazeboAdapter  # noqa: E402
-from gazebo_mcp.bridge.config import GazeboConfig, GazeboBackend  # noqa: E402
+from gazebo_mcp.bridge.adapters.mock_adapter import MockGazeboAdapter
+from gazebo_mcp.bridge.config import GazeboBackend, GazeboConfig
+from gazebo_mcp.bridge.gazebo_bridge_node import GazeboBridgeNode
+from gazebo_mcp.bridge.gazebo_interface import EntityPose
+from gazebo_mcp.server.app import build_app
 
 # Reuse the verified uvicorn-server harness from the HTTP test module.
-from tests.integration.test_p3_http import _UvicornServer  # noqa: E402
+from tests.integration.test_p3_http import _UvicornServer
 
 # A run long enough to span several ramp reports. FIX-F5's mock adapter reports
 # an evenly-spaced ramp of up to 10 progress notifications from INSIDE the

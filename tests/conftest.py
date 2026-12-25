@@ -4,14 +4,16 @@ Pytest configuration and fixtures for Gazebo MCP tests.
 Provides common fixtures for testing with/without Gazebo and ROS2.
 """
 
-import pytest
-import sys
+import importlib
+import importlib.util
+import os
+import shlex
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
-# Add project root to path:
-PROJECT_ROOT = Path(__file__).parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-sys.path.insert(0, str(PROJECT_ROOT))
+import pytest
 
 
 def pytest_addoption(parser):
@@ -81,8 +83,102 @@ def gazebo_available():
 @pytest.fixture
 def ros2_available():
     """Check if ROS2 is available (without importing rclpy at module level)."""
+    return importlib.util.find_spec("rclpy") is not None
+
+
+_REAL_BRIDGE_TEST = "test_get_bridge_connection_failure"
+
+
+def _optional_module(name):
+    """Import ``name`` if it exists, else None."""
+    if importlib.util.find_spec(name) is None:
+        return None
+    return importlib.import_module(name)
+
+
+def _real_gz(args, kwargs) -> str | None:
+    """The command line if it would run a real ``gz``/``ign``, else ``None``.
+
+    A program under the temp directory is a test's fake child and may run.
+    """
+    command = kwargs.get("args", args[0] if args else None)
+    if command is None:
+        return None
+    if isinstance(command, (str, bytes, os.PathLike)):
+        line = os.fsdecode(command)
+        argv = shlex.split(line) if kwargs.get("shell") else [line]
+    else:
+        argv = [os.fsdecode(part) for part in command]
+    program = os.fsdecode(kwargs.get("executable") or (argv[0] if argv else ""))
+    if os.path.basename(program) not in ("gz", "ign"):
+        return None
+    if os.path.dirname(program) and not os.path.exists(program):
+        return None  # nothing there to run
+    env = kwargs.get("env") or os.environ
+    found = shutil.which(program, path=env.get("PATH"))
+    temp = Path(tempfile.gettempdir()).resolve()
+    if found and Path(found).resolve().is_relative_to(temp):
+        return None
+    return " ".join(argv)
+
+
+@pytest.fixture
+def gz_guard(monkeypatch):
+    """Fail on a direct ``gz``/``ign`` subprocess; yields the blocked commands.
+
+    ``subprocess.run`` and asyncio's subprocesses all go through ``Popen``.
+    """
+    blocked: list[str] = []
+    original = subprocess.Popen.__init__
+
+    def guarded(self, *args, **kwargs):
+        line = _real_gz(args, kwargs)
+        if line is not None:
+            blocked.append(line)
+            # Not an ``Exception``, so the code under test cannot swallow it.
+            pytest.fail(f"mock test tried to run a real Gazebo command: {line}")
+        original(self, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", guarded)
+    yield blocked
+    # Also catches a call made where the failure could not reach the test.
+    if blocked:
+        pytest.fail(f"mock test tried to run real Gazebo commands: {blocked}")
+
+
+@pytest.fixture(autouse=True)
+def _force_mock_backend(request, monkeypatch):
+    """Keep every non-gazebo test on the mock backend, away from any real gz."""
+    if request.node.get_closest_marker("gazebo") or request.node.name == _REAL_BRIDGE_TEST:
+        yield
+        return
+
+    from gazebo_mcp.tools import _bridge_helper
+
+    request.getfixturevalue("gz_guard")
+    monkeypatch.setenv("GAZEBO_BACKEND", "mock")
+    for name in ("GAZEBO_LEGACY_TOOLS", "GAZEBO_SIM_TOOLS", "GAZEBO_MCP_ALLOW_LIFECYCLE"):
+        monkeypatch.delenv(name, raising=False)
+
+    saved_bridge = _bridge_helper._bridge_node
+    saved_manager = _bridge_helper._connection_manager
+    _bridge_helper._bridge_node = None
+    _bridge_helper._connection_manager = None
+
+    gz_cli = _optional_module("gazebo_mcp.bridge.gz_cli")
+    if gz_cli is not None:
+        monkeypatch.setattr(gz_cli, "gz_bin", lambda: None)
+
     try:
-        import rclpy
-        return True
-    except (ImportError, ModuleNotFoundError):
-        return False
+        yield
+    finally:
+        created = _bridge_helper._bridge_node
+        try:
+            if created is not None:
+                created.destroy()
+            gz_process = _optional_module("gazebo_mcp.bridge.gz_process")
+            if gz_process is not None:
+                gz_process.reset_process_manager()
+        finally:
+            _bridge_helper._bridge_node = saved_bridge
+            _bridge_helper._connection_manager = saved_manager

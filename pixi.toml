@@ -1,6 +1,6 @@
 [workspace]
 name = "gazebo-mcp"
-version = "0.2.0"
+version = "0.4.0"
 description = "ROS2 Model Context Protocol Server for Gazebo Simulation"
 channels = [
     "https://prefix.dev/robostack-jazzy",
@@ -14,7 +14,7 @@ python = ">=3.10,<3.13"
 pip = "*"
 
 # Python libs (from conda-forge, not PyPI, so pip does not re-resolve them)
-mcp = ">=0.1.0"
+mcp = ">=1.27,<2"
 pydantic = ">=2.0.0"
 pyyaml = ">=6.0"
 
@@ -32,11 +32,13 @@ ros-jazzy-nav-msgs = "*"
 # (mcp/pydantic/pyyaml) are already satisfied by the conda packages above.
 gazebo-mcp = { path = ".", editable = true }
 
+[activation]
+# GAZEBO_BACKEND / GAZEBO_WORLD_NAME defaults (matching run_mcp.sh) live in a
+# script, not in [activation.env], which would override the caller's values.
+scripts = ["scripts/pixi_env_defaults.sh"]
+
 [activation.env]
-# Defaults matching run_mcp.sh; override per-shell as needed.
 PYTHONUNBUFFERED = "1"
-GAZEBO_BACKEND = "modern"
-GAZEBO_WORLD_NAME = "empty"
 
 [tasks]
 # Launch the unified MCP server over stdio (what an MCP client spawns). C3
