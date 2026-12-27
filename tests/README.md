@@ -32,7 +32,7 @@ by hand.
 ### Live tests
 
 They need the `full` pixi environment (`pixi install -e full`). List the files with
-`git grep -lE '^pytestmark.*gazebo|^ *@pytest.mark.gazebo' tests`. Those in
+`git grep -lE '^pytestmark.*gazebo|^ *@pytest.mark.gazebo' -- 'tests/*.py'`. Those in
 `tests/integration/` start their own Gazebo; `test_v040_live_*.py` and
 `test_demos_live.py` share the helpers in `live_gz.py`. `tests/test_integration.py`
 needs a Gazebo and a bridge that already run. `test_v040_negative_control.py` (part of the mock suite) checks that

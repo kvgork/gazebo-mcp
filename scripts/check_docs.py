@@ -37,11 +37,11 @@ def anchors(path: Path) -> set[str]:
 
 
 def problems(path: Path):
-    in_code = False
+    in_code = 0  # the line where the open code block starts
     for number, line in enumerate(path.read_text().splitlines(), 1):
         local = REPO_URL.sub("/", line)  # a link to this repo on GitHub is a link to the file
         if line.lstrip().startswith(("```", "~~~")):
-            in_code = not in_code
+            in_code = number if not in_code else 0
         for link in [] if in_code else LINK.findall(local):  # code can look like a link
             name, _, anchor = link.partition("#")
             target = path if not name else ROOT / name[1:] if name[0] == "/" else path.parent / name
@@ -52,6 +52,8 @@ def problems(path: Path):
         for name in dict.fromkeys(MENTION.findall(line) + REPO_FILE.findall(line)):
             if not (ROOT / name).exists():
                 yield number, f"{name} does not exist"
+    if in_code:
+        yield in_code, "this code block is never closed"
 
 
 def main() -> int:

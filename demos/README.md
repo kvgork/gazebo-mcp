@@ -6,6 +6,7 @@ checks its own result and ends with `PASSED` (exit code 0) or `FAILED: ...` (exi
 code 1).
 
 ## Set up
+
 You need x86-64 Linux and [pixi](https://pixi.sh). Run once, from the repository root:
 
 ```bash
@@ -31,6 +32,9 @@ pixi run -e sim python demos/first_world.py
   backend modern, paused: True
 > sensor_camera_image
   ok   the camera returned an image
+> sensor_camera_image
+  ok   the camera returned an image
+  ok   a second picture is the same: nothing moves yet
 > scene_spawn
   ok   Gazebo confirms the ball was spawned
 > scene_list_models
@@ -141,7 +145,7 @@ Two more things are needed:
 - The robot in the world file has a `JointController` plugin for each wheel, which
   listens on that topic.
 - `actuate_joint` only commands joints listed in a model manifest. The demo points
-  `GAZEBO_MODEL_MANIFEST` at `worlds/obstacle_course_manifest.json`.
+  `GAZEBO_MODEL_MANIFEST` at `demos/worlds/obstacle_course_manifest.json`.
 
 ## Do it with Claude
 

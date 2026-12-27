@@ -3,11 +3,13 @@
 Run from the repository root: pixi run -e sim python demos/obstacle_course.py
 """
 
+import ctypes
 import math
 import os
+import signal
 import subprocess
 
-from _client import HERE, Gazebo, check, run
+from _client import HERE, DemoFailed, Gazebo, check, run
 
 GOAL = (6.0, 0.0)
 WAYPOINTS = [(2.0, -1.2), (4.0, 1.2), (6.0, 0.0)]
@@ -16,6 +18,11 @@ WHEEL_RADIUS = 0.1
 HALF_TRACK = 0.15  # half the distance between the wheels
 TICK_STEPS = 500  # 0.5 s of simulated time
 MAX_TICKS = 120
+
+
+def die_with_parent() -> None:
+    """Runs in the new process: Linux stops it when the demo ends, however that happens."""
+    ctypes.CDLL(None).prctl(1, signal.SIGTERM)  # 1 is PR_SET_PDEATHSIG
 
 
 def start_bridge() -> subprocess.Popen:
@@ -27,10 +34,15 @@ def start_bridge() -> subprocess.Popen:
         f"/model/robot/joint/{joint}/cmd_vel@std_msgs/msg/Float64]gz.msgs.Double"
         for joint in JOINTS
     ]
+    if "CONDA_PREFIX" not in os.environ:
+        raise DemoFailed("run this demo with: pixi run -e sim python demos/obstacle_course.py")
     program = f"{os.environ['CONDA_PREFIX']}/lib/ros_gz_bridge/parameter_bridge"
     print(f"starting parameter_bridge for {', '.join(JOINTS)}", flush=True)
     return subprocess.Popen(
-        [program, *topics], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        [program, *topics],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        preexec_fn=die_with_parent,
     )
 
 
@@ -60,6 +72,10 @@ def y_where_x_is(path: list, x: float) -> float | None:
         if x0 < x <= x1:
             return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
     return None
+
+
+def rounded(y: float | None) -> str:
+    return "never" if y is None else f"{y:.2f}"
 
 
 async def observe(sim: Gazebo) -> dict:
@@ -110,21 +126,24 @@ async def drive(sim: Gazebo) -> None:
         await set_wheels(sim, steer(now["x"], now["y"], now["yaw"], WAYPOINTS[target]), wheels)
 
     await set_wheels(sim, dict.fromkeys(JOINTS, 0.0), wheels)
-    seen.append(await observe(sim))
-    path.append((seen[-1]["x"], seen[-1]["y"]))
+    for _ in range(2):  # one tick to brake, one to see that it stands still
+        seen.append(await observe(sim))
+        path.append((seen[-1]["x"], seen[-1]["y"]))
     sim.verbose = True
 
     distance = math.dist(path[-1], GOAL)
-    check(distance < 0.25, f"the robot stopped {distance:.2f} m from the goal {GOAL}")
+    check(distance < 0.25, f"the robot is {distance:.2f} m from the goal {GOAL}")
+    drift = math.dist(path[-2], path[-1])
+    check(drift < 0.01, f"it stands still: it moved {drift:.3f} m in the last tick")
     first, second = y_where_x_is(path, 2.0), y_where_x_is(path, 4.0)
-    check(first is not None and first < -0.5, f"passed the first wall at y = {round(first or 0, 2)}")
-    check(second is not None and second > 0.5, f"passed the second wall at y = {round(second or 0, 2)}")
+    check(first is not None and first < -0.5, f"passed the first wall at y = {rounded(first)}")
+    check(second is not None and second > 0.5, f"passed the second wall at y = {rounded(second)}")
     hit = sum(bool(now["touched"] & {"wall_a", "wall_b"}) for now in seen)
     check(hit == 0, f"touched a wall in {hit} of {len(seen)} observations")
     grounded = sum("ground_plane" in now["touched"] for now in seen)
     check(
         grounded == len(seen),
-        f"touched the ground in {grounded} of {len(seen)} observations, so the sensors work",
+        f"touched the ground in {grounded} of {len(seen)} observations, so contacts are reported",
     )
     longest = max(math.dist(a, b) for a, b in zip(path, path[1:], strict=False))
     check(longest <= 0.3, f"longest move in one tick: {longest:.2f} m, so it never jumped")

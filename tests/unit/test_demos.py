@@ -7,6 +7,8 @@ exit code 1 with the world stopped.
 import ast
 import contextlib
 import json
+import math
+import signal
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -97,8 +99,7 @@ def test_the_checker_rejects_a_bad_call(source, schemas):
 
 def test_the_obstacle_course_never_moves_the_robot_by_hand(schemas):
     names = check_calls((DEMOS / "obstacle_course.py").read_text(), schemas)
-    assert "actuate_joint" in names
-    assert "scene_set_state" not in names
+    assert set(names) == {"world_step_observe", "actuate_joint"}
 
 
 def test_every_demo_is_in_the_readme():
@@ -119,7 +120,7 @@ def test_the_manifest_names_the_joints_of_the_robot():
     assert joints == set(manifest["robot"]["joints"]) == {"left_wheel", "right_wheel"}
 
 
-def fake_server(monkeypatch, client, backend: str) -> list[str]:
+def fake_server(monkeypatch, client, backend: str, refuse=(), broken=False) -> list[str]:
     """Replace the server process and session; returns the names of the tools called."""
     called = []
 
@@ -134,11 +135,14 @@ def fake_server(monkeypatch, client, backend: str) -> list[str]:
             return False
 
         async def initialize(self):
-            pass
+            if broken:
+                raise ConnectionError
 
         async def call_tool(self, name, arguments):
             called.append(name)
             reply = {"success": True, "data": {"backend": backend}}
+            if name in refuse:
+                reply = {"success": False, "error_code": "REFUSED", "error": f"no {name}"}
             content = [SimpleNamespace(type="text", text=json.dumps(reply))]
             return SimpleNamespace(isError=False, content=content)
 
@@ -188,3 +192,123 @@ def test_success_prints_passed(client, monkeypatch, capsys):
 
     assert called == ["world_start", "world_get_stats", "world_stop"]
     assert "PASSED" in capsys.readouterr().out
+
+
+def failed_run(client, capsys, demo) -> tuple[int, str]:
+    with pytest.raises(SystemExit) as exit_info:
+        client.run(demo, "playground.sdf")
+    output = capsys.readouterr()
+    assert "PASSED" not in output.out
+    return exit_info.value.code, output.err
+
+
+def test_a_refused_tool_is_a_failure(client, monkeypatch, capsys):
+    called = fake_server(monkeypatch, client, "modern", refuse=("scene_remove",))
+
+    async def demo(sim):
+        await sim.call("scene_remove", name="ball")
+
+    code, errors = failed_run(client, capsys, demo)
+    assert code == 1 and "FAILED: scene_remove: REFUSED: no scene_remove" in errors
+    assert called[-1] == "world_stop"
+
+
+def test_a_failing_world_stop_does_not_hide_the_first_failure(client, monkeypatch, capsys):
+    fake_server(monkeypatch, client, "modern", refuse=("world_stop",))
+
+    async def bad(sim):
+        client.check(False, "the outcome")
+
+    async def good(sim):
+        pass
+
+    code, errors = failed_run(client, capsys, bad)
+    assert code == 1 and "FAILED: the outcome" in errors and "world_stop failed too" in errors
+    code, errors = failed_run(client, capsys, good)
+    assert code == 1 and "FAILED: world_stop: REFUSED" in errors
+
+
+def test_a_server_that_does_not_start_is_named(client, monkeypatch, capsys):
+    fake_server(monkeypatch, client, "modern", broken=True)
+    code, errors = failed_run(client, capsys, None)
+    assert code == 1 and "FAILED: ConnectionError()" in errors
+
+
+def test_ctrl_c_stops_the_world(client, monkeypatch, capsys):
+    called = fake_server(monkeypatch, client, "modern")
+
+    async def demo(sim):
+        signal.raise_signal(signal.SIGTERM)  # run() turns it into SIGINT
+        await anyio.sleep(5)
+
+    code, errors = failed_run(client, capsys, demo)
+    assert code == 130 and "Interrupted" in errors
+    assert called[-1] == "world_stop"
+
+
+# A path the robot could drive: around both walls, 0.25 m per tick, then two at rest.
+CORNERS = [(0.0, 0.0), (2.0, -1.2), (4.0, 1.2), (6.0, 0.0)]
+
+
+def course_path() -> list[tuple]:
+    path = []
+    for (x0, y0), (x1, y1) in zip(CORNERS, CORNERS[1:], strict=False):
+        steps = math.ceil(math.dist((x0, y0), (x1, y1)) / 0.25)
+        path += [
+            (x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps) for i in range(1, steps + 1)
+        ]
+    return [*path, path[-1], path[-1]]
+
+
+def drive_along(client, monkeypatch, path, touched=None) -> None:
+    """Run the demo's ``drive`` on made-up observations."""
+    import obstacle_course
+
+    observations = iter(
+        {"x": x, "y": y, "yaw": 0.0, "touched": (touched or {}).get(i, {"ground_plane"})}
+        for i, (x, y) in enumerate(path)
+    )
+
+    async def observe(sim):
+        return next(observations)
+
+    async def call(tool, **arguments):
+        return {}
+
+    monkeypatch.setattr(obstacle_course, "observe", observe)
+    anyio.run(obstacle_course.drive, SimpleNamespace(call=call, verbose=True))
+
+
+def test_a_good_drive_passes(client, monkeypatch):
+    drive_along(client, monkeypatch, course_path())
+
+
+def test_every_check_of_the_drive_can_fail(client, monkeypatch):
+    good = course_path()
+    mirrored = [(x, -y) for x, y in good]
+    cases = {
+        "in 1 of": {"path": good, "touched": {8: {"ground_plane", "wall_a"}}},
+        "touched the ground in": {"path": good, "touched": {3: set()}},
+        "longest move": {"path": good[:4] + good[6:]},
+        "stands still": {"path": [*good[:-1], (6.0, 0.05)]},
+        "from the goal": {"path": [*good[:-2], (6.0, 0.5), (6.0, 0.5)]},
+    }
+    for message, case in cases.items():
+        with pytest.raises(client.DemoFailed, match=message):
+            drive_along(client, monkeypatch, **case)
+
+    import obstacle_course
+
+    for corners, message in (
+        ([(2.0, 1.2), (4.0, 1.2), (6.0, 0.0)], "first wall"),
+        ([(2.0, -1.2), (4.0, -1.2), (6.0, 0.0)], "second wall"),
+    ):
+        monkeypatch.setattr(obstacle_course, "WAYPOINTS", corners)
+        path = mirrored if message == "first wall" else [
+            (x, y if x < 2.5 else -abs(y)) for x, y in good
+        ]
+        # The path must reach this case's waypoints, or drive() would run out of data.
+        if message == "first wall":
+            path = [(x, y if x < 2.5 else abs(y)) for x, y in path]
+        with pytest.raises(client.DemoFailed, match=message):
+            drive_along(client, monkeypatch, path)

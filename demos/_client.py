@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import signal
 import sys
 import tempfile
 from pathlib import Path
@@ -62,10 +63,10 @@ async def _session(demo, world: str, log) -> None:
     server = StdioServerParameters(command=str(SERVER), env=dict(os.environ))
     failure = None
     async with stdio_client(server, errlog=log) as streams, ClientSession(*streams) as session:
-        await session.initialize()
-        sim = Gazebo(session)
         # Caught here: the task groups around it would wrap the exception in a group.
         try:
+            await session.initialize()
+            sim = Gazebo(session)
             await sim.call("world_start", sdf_path=str(HERE / "worlds" / world), paused=True)
             try:
                 sim.verbose = False
@@ -77,10 +78,14 @@ async def _session(demo, world: str, log) -> None:
                         "unset GAZEBO_BACKEND"
                     )
                 await demo(sim)
+            except Exception as error:
+                failure = error
             finally:
                 await sim.call("world_stop")
         except Exception as error:
-            failure = error
+            if failure is not None:
+                print(f"world_stop failed too: {error!r}", file=sys.stderr)
+            failure = failure or error
     if failure is not None:
         raise failure
 
@@ -88,14 +93,19 @@ async def _session(demo, world: str, log) -> None:
 def run(demo, world: str) -> None:
     """Run ``demo(sim)`` in ``worlds/<world>``, stop the world, and exit 1 on a failure."""
     isolate()
+    # Treat a kill like Ctrl+C, so that the world is stopped.
+    signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
     log = tempfile.NamedTemporaryFile(
         mode="w", prefix="gazebo_mcp_demo_", suffix=".log", delete=False
     )
     try:
         with log:
             asyncio.run(_session(demo, world, log))
+    except KeyboardInterrupt:
+        print(f"Interrupted. Server log: {log.name}", file=sys.stderr)
+        sys.exit(130)
     except Exception as failure:
-        print(f"FAILED: {failure}", file=sys.stderr)
+        print(f"FAILED: {str(failure) or repr(failure)}", file=sys.stderr)
         print(f"Server log: {log.name}", file=sys.stderr)
         sys.exit(1)
     os.unlink(log.name)

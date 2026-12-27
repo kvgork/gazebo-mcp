@@ -7,6 +7,7 @@ minutes, so it has a longer timeout of its own.
 """
 
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -29,12 +30,36 @@ LONG = pytest.mark.timeout(900)
 def run_python(*arguments: str) -> subprocess.CompletedProcess:
     with live_gz.live_env("demos") as patch:
         patch.setenv("GAZEBO_MCP_PIXI_ENV", "full")  # the environment with gz and pytest
-        result = subprocess.run(
-            [sys.executable, *arguments], capture_output=True, text=True, timeout=840,
-            env=dict(os.environ),
+        try:
+            return subprocess.run(
+                [sys.executable, *arguments], capture_output=True, text=True, timeout=840,
+                env=dict(os.environ),
+            )
+        finally:
+            live_gz.nothing_left()
+
+
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM, signal.SIGKILL])
+def test_a_killed_demo_leaves_nothing_running(signum):
+    with live_gz.live_env("demos") as patch:
+        patch.setenv("GAZEBO_MCP_PIXI_ENV", "full")
+        demo = subprocess.Popen(
+            [sys.executable, "-u", str(DEMOS / "obstacle_course.py")],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ),
         )
-        live_gz.nothing_left()
-    return result
+        try:
+            for line in demo.stdout:
+                if "tick   0" in line:
+                    break
+            running = " ".join(map(str, live_gz.partition_processes()))
+            assert len(live_gz.partition_processes()) >= 3, running  # demo, bridge, gz
+            demo.send_signal(signum)
+            errors = demo.communicate(timeout=60)[1]
+        finally:
+            demo.kill()
+            live_gz.nothing_left(30)
+    assert demo.returncode == (-9 if signum == signal.SIGKILL else 130), errors
+    assert "Traceback" not in errors
 
 
 @pytest.mark.parametrize(

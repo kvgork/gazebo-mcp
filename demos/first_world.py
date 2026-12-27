@@ -30,6 +30,7 @@ async def demo(sim: Gazebo) -> None:
     stats = await sim.call("world_get_stats")
     print(f"  backend {stats['backend']}, paused: {stats['paused']}")
     before = await picture(sim)
+    check(await picture(sim) == before, "a second picture is the same: nothing moves yet")
 
     spawned = await sim.call("scene_spawn", name="ball", sdf=BALL, x=-1.5, y=0, z=2)
     check(spawned["verified"] is True, "Gazebo confirms the ball was spawned")
