@@ -527,6 +527,10 @@ def test_enforce_joint_nan_inf_raises_regardless_of_strict():
             enforce_joint("m", "j", "vel", float("nan"), None, b)
         with pytest.raises(ActuationBoundsExceeded):
             enforce_joint("m", "j", "force", float("inf"), None, b)
+        for value in (float("nan"), float("inf"), float("-inf")):
+            for limits in (None, (-1.0, 1.0)):
+                with pytest.raises(ActuationBoundsExceeded):
+                    enforce_joint("m", "j", "pos", value, limits, b)
 
 
 def test_bridge_apply_wrench_topic_nan_inf_raises_in_both_modes():

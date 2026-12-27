@@ -29,12 +29,6 @@ htmlcov/
 .ruff_cache/
 .tox/
 
-# Docs build
-docs/_build/
-docs/_static/
-docs/_templates/_autogen/
-site/
-
 # Translation
 *.mo
 
@@ -55,9 +49,6 @@ log/
 
 # ROS2 build artifacts
 install/
-gazebo_mcp_package/build/
-gazebo_mcp_package/install/
-gazebo_mcp_package/log/
 
 # OS
 .DS_Store

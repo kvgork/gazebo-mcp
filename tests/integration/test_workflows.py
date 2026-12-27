@@ -254,7 +254,7 @@ class TestCompleteExample:
         _reset_bridge()
 
     def test_quick_start_workflow(self):
-        """Test the workflow from QUICK_START.md documentation."""
+        """Test a short setup workflow."""
         with patch.object(simulation_tools, "use_real_gazebo", return_value=False):
             with patch.object(model_management, "use_real_gazebo", return_value=False):
                 with patch.object(sensor_tools, "use_real_gazebo", return_value=False):

@@ -1,15 +1,9 @@
 """
 Gazebo Bridge Node for Gazebo MCP.
 
-ROS2 node that interfaces with Gazebo simulation:
-- Service clients for Gazebo services (spawn, delete, get state, etc.)
-- Topic subscriptions for sensor data
-- Transform listener for TF data
-- Action clients for complex operations
-
-This is a CRITICAL component - it provides the actual Gazebo integration.
-
-REFACTORED (Phase 1B): Now uses adapter pattern for dual Gazebo support.
+GazeboBridgeNode passes simulation, model, actuation and sensor calls to the
+adapter of the selected Gazebo backend. It uses the ROS2 node directly to look
+up transforms and to subscribe to topics.
 """
 
 import asyncio
@@ -60,8 +54,8 @@ class GazeboBridgeNode:
 
     Provides high-level interface to Gazebo services and topics.
 
-    REFACTORED (Phase 1B): Uses adapter pattern for dual Gazebo backend support.
-    - Supports both Classic Gazebo and Modern Gazebo (Fortress/Harmonic)
+    Calls go through one adapter per backend:
+    - Modern Gazebo (default), Classic Gazebo, sim_interfaces or an in-memory mock
     - Backend selection via environment variables (GAZEBO_BACKEND)
     - Dependency injection for testing
 
@@ -109,7 +103,7 @@ class GazeboBridgeNode:
         # Set by world_start/world_stop on the mock backend (see _bridge_helper).
         self.active_world: str | None = None
 
-        # Adapter pattern (Phase 1B refactor):
+        # Adapter selection:
         if adapter is not None:
             # Dependency injection (for testing)
             self.adapter = adapter
@@ -141,15 +135,6 @@ class GazeboBridgeNode:
         )
         self._rate_limiter = RateLimiter(self._bounds.rate_limit_hz)
 
-        # World provisioner (P0-B): only when this bridge OWNS its world.
-        # Lazy import keeps WorldProvisioner (and its template path resolution)
-        # out of the import graph until actually needed.
-        self.provisioner = None
-        if config is not None and getattr(config, "own_world", False):
-            from .world_provisioner import WorldProvisioner
-            self.provisioner = WorldProvisioner(config)
-            self.logger.info("Created WorldProvisioner (own_world=True)")
-
         # Persistent async event loop for adapter calls — avoids creating
         # a new event loop on every single bridge call (performance win).
         self._async_loop = asyncio.new_event_loop()
@@ -160,23 +145,7 @@ class GazeboBridgeNode:
         )
         self._async_thread.start()
 
-        # Legacy service clients (DEPRECATED - kept for gradual migration):
-        # These will be removed in Phase 3
-        self._spawn_entity_client = None
-        self._delete_entity_client = None
-        self._get_model_list_client = None
-        self._get_model_state_client = None
-        self._set_model_state_client = None
-        self._pause_physics_client = None
-        self._unpause_physics_client = None
-        self._reset_simulation_client = None
-        self._reset_world_client = None
-
-        # Subscribers (still used for compatibility):
-        self._model_states_subscriber = None
-        self._model_states_data = None
-
-        # TF listener (unchanged):
+        # TF listener, created on first use:
         self._tf_buffer = None
         self._tf_listener = None
 
@@ -260,82 +229,6 @@ class GazeboBridgeNode:
             )
         )
 
-    # Service client creation (lazy initialization - DEPRECATED):
-
-    def _get_spawn_entity_client(self):
-        """Get or create spawn_entity service client."""
-        if self._spawn_entity_client is None:
-            try:
-                from gazebo_msgs.srv import SpawnEntity
-                self._spawn_entity_client = self.node.create_client(
-                    SpawnEntity,
-                    '/spawn_entity'
-                )
-                self.logger.debug("Created spawn_entity service client")
-            except ImportError as e:
-                raise ROS2ServiceError(
-                    "/spawn_entity",
-                    "Failed to import gazebo_msgs - ensure Gazebo ROS packages are installed"
-                ) from e
-        return self._spawn_entity_client
-
-    def _get_delete_entity_client(self):
-        """Get or create delete_entity service client."""
-        if self._delete_entity_client is None:
-            try:
-                from gazebo_msgs.srv import DeleteEntity
-                self._delete_entity_client = self.node.create_client(
-                    DeleteEntity,
-                    '/delete_entity'
-                )
-                self.logger.debug("Created delete_entity service client")
-            except ImportError as e:
-                raise ROS2ServiceError(
-                    "/delete_entity",
-                    "Failed to import gazebo_msgs"
-                ) from e
-        return self._delete_entity_client
-
-    def _get_set_model_state_client(self):
-        """Get or create set_model_state service client."""
-        if self._set_model_state_client is None:
-            try:
-                from gazebo_msgs.srv import SetEntityState
-                self._set_model_state_client = self.node.create_client(
-                    SetEntityState,
-                    '/gazebo/set_entity_state'
-                )
-                self.logger.debug("Created set_entity_state service client")
-            except ImportError as e:
-                raise ROS2ServiceError(
-                    "/gazebo/set_entity_state",
-                    "Failed to import gazebo_msgs"
-                ) from e
-        return self._set_model_state_client
-
-    def _get_model_states_subscriber(self):
-        """Get or create model_states topic subscriber."""
-        if self._model_states_subscriber is None:
-            try:
-                from gazebo_msgs.msg import ModelStates
-
-                def callback(msg):
-                    self._model_states_data = msg
-
-                self._model_states_subscriber = self.node.create_subscription(
-                    ModelStates,
-                    '/gazebo/model_states',
-                    callback,
-                    10
-                )
-                self.logger.debug("Created model_states subscriber")
-            except ImportError as e:
-                raise ROS2TopicError(
-                    "/gazebo/model_states",
-                    "Failed to import gazebo_msgs"
-                ) from e
-        return self._model_states_subscriber
-
     # Entity management:
 
     def spawn_entity(
@@ -349,8 +242,6 @@ class GazeboBridgeNode:
     ) -> bool:
         """
         Spawn an entity in Gazebo.
-
-        REFACTORED (Phase 1B): Uses adapter pattern, supports multi-world.
 
         Args:
             name: Entity name (must be unique)
@@ -426,8 +317,6 @@ class GazeboBridgeNode:
         """
         Delete an entity from Gazebo.
 
-        REFACTORED (Phase 1B): Uses adapter pattern, supports multi-world.
-
         Args:
             name: Entity name
             timeout: Service call timeout (currently ignored, adapter handles timeout)
@@ -494,8 +383,6 @@ class GazeboBridgeNode:
     ) -> bool:
         """
         Set entity state (pose and/or twist) in Gazebo.
-
-        REFACTORED (Phase 1B): Uses adapter pattern, supports multi-world.
 
         Args:
             name: Entity name
@@ -586,8 +473,6 @@ class GazeboBridgeNode:
         """
         Get list of models in Gazebo.
 
-        REFACTORED (Phase 1B): Uses adapter pattern, supports multi-world.
-
         Args:
             timeout: Timeout for receiving model states (currently ignored)
             world: Target world name (Modern Gazebo only, default: self.world)
@@ -674,8 +559,6 @@ class GazeboBridgeNode:
         """
         Get state of a specific model.
 
-        REFACTORED (Phase 1B): Uses adapter pattern, supports multi-world.
-
         Args:
             name: Model name
             timeout: Timeout for receiving data (currently ignored)
@@ -725,8 +608,6 @@ class GazeboBridgeNode:
         """
         Pause Gazebo physics simulation.
 
-        REFACTORED (Phase 1B): Uses adapter pattern, supports multi-world.
-
         Args:
             timeout: Service call timeout (currently ignored)
             world: Target world name (Modern Gazebo only, default: self.world)
@@ -760,8 +641,6 @@ class GazeboBridgeNode:
     ) -> bool:
         """
         Unpause Gazebo physics simulation.
-
-        REFACTORED (Phase 1B): Uses adapter pattern, supports multi-world.
 
         Args:
             timeout: Service call timeout (currently ignored)
@@ -799,8 +678,6 @@ class GazeboBridgeNode:
         """
         Reset Gazebo simulation to initial state.
 
-        REFACTORED (Phase 1B): Uses adapter pattern, supports multi-world.
-
         Args:
             timeout: Service call timeout (currently ignored)
             world: Target world name (Modern Gazebo only, default: self.world)
@@ -834,8 +711,6 @@ class GazeboBridgeNode:
     ) -> bool:
         """
         Reset world to initial state (models + physics).
-
-        REFACTORED (Phase 1B): Uses adapter pattern, supports multi-world.
 
         Args:
             timeout: Service call timeout (currently ignored)
@@ -1581,16 +1456,6 @@ class GazeboBridgeNode:
     def destroy(self):
         """Clean up resources."""
         self.logger.info("Destroying Gazebo bridge node")
-
-        # Destroy service clients:
-        if self._spawn_entity_client:
-            self.node.destroy_client(self._spawn_entity_client)
-        if self._delete_entity_client:
-            self.node.destroy_client(self._delete_entity_client)
-
-        # Destroy subscribers:
-        if self._model_states_subscriber:
-            self.node.destroy_subscription(self._model_states_subscriber)
 
         # Shutdown background async loop:
         if self._async_loop.is_running():

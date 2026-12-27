@@ -168,6 +168,7 @@ def test_pause_and_the_sensor_rules_of_a_paused_world(world):
 @pytest.mark.timeout(30)
 def test_steps_are_complete_when_the_call_returns(world):
     async def check(client):
+        await live_gz.ok(client, "world_pause")
         for steps in (100, 3000):
             before = (await live_gz.ok(client, "world_get_stats"))["iterations"]
             result = await live_gz.ok(client, "world_step", {"steps": steps})

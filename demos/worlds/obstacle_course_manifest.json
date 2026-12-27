@@ -1,0 +1,8 @@
+{
+  "robot": {
+    "joints": {
+      "left_wheel": {"type": "continuous"},
+      "right_wheel": {"type": "continuous"}
+    }
+  }
+}

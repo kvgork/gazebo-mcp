@@ -3,7 +3,7 @@ Mock Gazebo adapter — deterministic in-memory backend.
 
 Implements the full ``GazeboInterface`` against an in-memory world so the MCP
 server (and its acceptance tests) can run with NO Gazebo/ROS2 graph present —
-the honest CI backend called for in P0 of the architecture-evolution plan.
+the backend that CI runs on.
 
 Unlike the legacy per-tool inline mock data, this is a real backend object:
 state mutates across calls (spawn → get_state → step → remove), enabling the
@@ -165,7 +165,6 @@ class MockGazeboAdapter(GazeboInterface):
         step_size: float = _DEFAULT_STEP_SIZE,
     ):
         # node/timeout accepted for factory signature compatibility; unused.
-        self._default_world = default_world
         self._step_size = step_size
         self._worlds: dict[str, _MockWorld] = {}
         # P2: deterministic in-memory parameter store, seeded with a few

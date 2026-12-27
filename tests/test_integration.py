@@ -481,7 +481,7 @@ def test_model_not_found_error():
 # this repo (ResultFilter appears only in model_management docstrings/examples,
 # never implemented here). The test could never pass. The underlying gap —
 # list_models advertises a "ResultFilter pattern" it doesn't ship — is recorded
-# in REMAINING_WORK.md §C (implement ResultFilter in gazebo_mcp.utils, or stop
+# in docs/implementation/REMAINING_WORK.md (implement ResultFilter in gazebo_mcp.utils, or stop
 # advertising it).
 
 

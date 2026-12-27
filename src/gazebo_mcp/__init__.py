@@ -5,12 +5,10 @@ This package provides an MCP server that enables AI assistants to control
 and manipulate Gazebo simulations through ROS2 interfaces.
 
 Features:
-- Simulation control (start, stop, pause, reset)
-- Model management (spawn, delete, control TurtleBot3)
-- Sensor data access (camera, lidar, IMU, GPS)
-- World generation and manipulation
-- Dynamic lighting and terrain control
-- Real-time world updates
+- Start, stop, step, pause and reset simulated worlds
+- Spawn, move, remove and observe models
+- Read sensors, camera images and contacts
+- Apply forces and drive joints
 """
 
 from importlib.metadata import PackageNotFoundError

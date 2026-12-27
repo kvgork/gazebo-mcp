@@ -10,7 +10,7 @@ FastMCP app is the sole server. So this now guarantees:
 
 NOTE: the unified app's *advertised* inputSchema is INFERRED by FastMCP from the
 synthesized signature, so it is NOT byte-identical to the curated schema (the
-documented FastMCP-1.27.1 coupling — see plan §P3 #1). We therefore assert
+documented FastMCP-1.27.1 coupling). We therefore assert
 name-level parity here; curated array-item fidelity is covered by
 ``test_p3_schema_fidelity.py``.
 """

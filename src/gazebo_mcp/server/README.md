@@ -25,41 +25,34 @@ src/gazebo_mcp/
 
 ```bash
 gazebo-mcp-server            # stdio (default), what an MCP client spawns
-gazebo-mcp-server --http     # Streamable HTTP on 127.0.0.1:8931, no authentication
 ```
 
 `python -m gazebo_mcp` is equivalent. Set `GAZEBO_BACKEND=mock` to run without ROS2
 or Gazebo.
 
-Over HTTP only `Host` headers that name localhost are accepted. Add others with
-`GAZEBO_MCP_ALLOWED_HOSTS`, comma separated. A name without a port allows any
-port. This check is not authentication.
+## HTTP Mode
+
+```bash
+gazebo-mcp-server --http     # Streamable HTTP on 127.0.0.1:8931, no authentication
+```
+
+`--host` and `--port` change the address. There is **no authentication**: keep the
+server on `127.0.0.1` or put authentication in front of it. Only `Host` headers that
+name localhost are accepted. Add others with `GAZEBO_MCP_ALLOWED_HOSTS`, comma
+separated. A name without a port allows any port. This check is not authentication.
+
+Each `Mcp-Session-Id` has its own bridge and sensor subscriptions. A managed Gazebo
+is shared: one at a time per server.
+
+The lifecycle tools start processes and write files, so HTTP leaves them out unless
+`GAZEBO_MCP_ALLOW_LIFECYCLE=1`.
 
 ## Tool Surface
 
-The server offers 30 lean tools by default over stdio (`gazebo-mcp-server`), and
-25 over HTTP (`--http`).
-
-| Transport | Default | `GAZEBO_MCP_ALLOW_LIFECYCLE=1` | plus `GAZEBO_LEGACY_TOOLS=1` | plus `GAZEBO_SIM_TOOLS=1` |
-|-----------|---------|--------------------------------|------------------------------|---------------------------|
-| stdio     | 30      | 30 (always has lifecycle)      | 99                           | +5                        |
-| `--http`  | 25      | 30                             | 94 (99 with lifecycle)       | +5                        |
-
-| Group     | Tools |
-|-----------|-------|
-| world     | `world_step`, `world_step_observe`, `world_run_batch`, `world_pause`, `world_resume`, `world_reset`, `world_get_stats`, `world_set_physics`, `world_seed` |
-| scene     | `scene_spawn`, `scene_get_state`, `scene_set_state`, `scene_remove`, `scene_list_models`, `scene_get_contacts` |
-| actuate   | `actuate_wrench`, `actuate_clear_wrench`, `actuate_joint`, `actuate_joint_trajectory` |
-| sensor    | `sensor_list`, `sensor_snapshot`, `sensor_camera_image` |
-| param     | `param_list`, `param_get`, `param_set` |
-| lifecycle | `world_start`, `world_stop`, `world_save`, `world_validate`, `world_replay` |
-| sim (opt-in) | `sim_spawn`, `sim_delete`, `sim_reset`, `sim_step`, `sim_get_features` |
-
-The lifecycle tools start processes and write files. The HTTP transport has no
-authentication, so it leaves them out unless `GAZEBO_MCP_ALLOW_LIFECYCLE=1`.
-
-`GAZEBO_LEGACY_TOOLS=1` adds the 69 `gazebo_*` tools. Those whose description
-starts with `MOCK-ONLY` return `NOT_IMPLEMENTED` on a real backend.
+The server offers 30 lean tools over stdio and 25 over HTTP.
+`GAZEBO_LEGACY_TOOLS=1` adds 69 `gazebo_*` tools and `GAZEBO_SIM_TOOLS=1` adds 5
+`sim_*` tools. See the lists in the [project README](../../../README.md#tools) and
+[legacy tools](../../../docs/legacy-tools.md).
 
 `world_reset` and `world_run_batch` ask for `confirm_unmanaged=true` before they
 touch a real world this server did not start. `sim_reset` and
@@ -90,6 +83,39 @@ it succeeds.
 any reason. One managed world runs at a time. Closing an HTTP session does not stop
 it.
 
+## How Gazebo Behaves
+
+Things the bridge code has to work around. Items 1 to 6 and 9 were measured on
+gz sim 8.10 (December 2026).
+
+1. `reset {all: true}` also unpauses the world unless the same request has
+   `pause: true`, and it removes models spawned at runtime.
+2. `multi_step` returns at once; the steps then run at about real time. That is why a
+   step polls until it is done.
+3. Sensor topics publish only while sim time advances. A camera on a paused world
+   gives an old frame or none.
+4. A stats read of a paused world has no step size and no real-time factor.
+5. Under pixi a recording stays 0 bytes unless `GZ_TRANSPORT_LOG_SQL_PATH` is set. A
+   replayed world is named `default`.
+6. `PR_SET_PDEATHSIG` set from a worker thread fires when that thread ends, and
+   `atexit` does not run on SIGTERM. That is why a supervisor with a stdin pipe stops
+   Gazebo.
+7. Design rule, not a measurement: load plugins at world start. Adding them to a
+   running world is untested here.
+8. `parameter_bridge` topic arguments are `topic@ROS_type`, then `[` (Gazebo to ROS),
+   `]` (ROS to Gazebo) or `@` (both), then the gz type. One malformed argument makes
+   it exit and bridge nothing. It also empties the frame names of `Pose_V`, so poses
+   are read with `gz`. (Noted July 2026.)
+9. One `gz` call in about 200 to 1000 gets no answer although Gazebo is healthy, also
+   when its traffic stays on the loopback interface. World, scene, pose and topic
+   reads are asked again once; sensor samples, camera frames and `gz param` are not. A
+   step is only sent again when the iterations have not moved. If the first request
+   was merely late, both run, and the result reports the extra steps as `overshoot`.
+10. The `sim_interfaces` backend needs `ros2 launch ros_gz_sim gz_server.launch.py
+    world_sdf_file:=/path/to/world.sdf use_composition:=True create_own_container:=True`.
+    While paused, it applies spawn, set and delete commands only at the next step.
+    (Run live July 2026.)
+
 ## Adding a Tool
 
 1. Write an `async` function in `tools/` that returns an `OperationResult`. Report
@@ -98,6 +124,8 @@ it.
    are all an agent sees.
 3. Add the name to `LEAN_TOOL_NAMES` and update the surface tests in
    `tests/integration/test_v040_surface.py`.
+4. Update the number of tools in `scripts/wheel_smoke.py`, in
+   `tests/unit/test_release_review_fixes.py` and in `README.md`.
 
 ## Tests
 

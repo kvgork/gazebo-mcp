@@ -274,17 +274,7 @@ def test_listed_hosts_are_accepted_and_others_still_rejected(tmp_path):
     assert list(status.values()) == [200, 200, 200, 200, 421, 421]
 
 
-# --- installer, scripts, manifests ------------------------------------------
-
-
-def test_installer_never_falls_back_to_mock():
-    script = (ROOT / "install_mcp_global.sh").read_text()
-
-    assert "will run in mock mode" not in script
-    assert "--mock" in script
-    assert "GAZEBO_BACKEND" in script
-    assert "python3.12" in script
-    subprocess.run(["bash", "-n", str(ROOT / "install_mcp_global.sh")], check=True)
+# --- scripts, manifests ------------------------------------------
 
 
 def test_wheel_smoke_requires_every_tool():

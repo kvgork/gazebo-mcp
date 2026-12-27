@@ -1,6 +1,6 @@
 # Gazebo MCP Tests
 
-Comprehensive test suite for the Gazebo MCP server.
+The tests of the Gazebo MCP server.
 
 ## Test Structure
 
@@ -31,12 +31,12 @@ by hand.
 
 ### Live tests
 
-They need the `full` pixi environment. The v0.4.0 files are
-`test_v040_live_honesty.py`, `test_v040_live_loop.py` and
-`test_v040_live_lifecycle.py` in `tests/integration/`. The loop and lifecycle
-files use `worlds/v040_test.sdf`. Their helpers are in `live_gz.py`, and
-`test_v040_negative_control.py` (part of the mock suite) checks that mock results
-do not pass as real ones.
+They need the `full` pixi environment (`pixi install -e full`). List the files with
+`git grep -lE '^pytestmark.*gazebo|^ *@pytest.mark.gazebo' -- 'tests/*.py'`. Those in
+`tests/integration/` start their own Gazebo; `test_v040_live_*.py` and
+`test_demos_live.py` share the helpers in `live_gz.py`. `tests/test_integration.py`
+needs a Gazebo and a bridge that already run. `test_v040_negative_control.py` (part of the mock suite) checks that
+mock results do not pass as real ones.
 
 Run one file at a time with this wrapper. It isolates the simulator and caps its
 memory:
@@ -47,22 +47,27 @@ GZ_PARTITION=<unique> ROS_DOMAIN_ID=<1..100> ROS_AUTOMATIC_DISCOVERY_RANGE=LOCAL
   pixi run -e full pytest --with-gazebo -m gazebo -q <file> --timeout=120
 ```
 
+The demo tests take longer: use `--timeout=300` for `test_demos_live.py`. That file
+took 13 minutes on a busy machine.
+
+- Stop a `gz` that you started by hand with SIGTERM, not SIGKILL: stale gz-transport
+  state can block the next start.
+- Headless cameras need a GPU or software GL.
+
 ## Test Markers
 
 Tests are marked with these pytest markers:
 
-- `@pytest.mark.ros2` - Requires ROS2 to be sourced
-- `@pytest.mark.gazebo` - Requires Gazebo to be running
+- `@pytest.mark.ros2` - Requires ROS2; skipped unless you pass `--with-ros2`
+- `@pytest.mark.gazebo` - Requires Gazebo; skipped unless you pass `--with-gazebo`
 - `@pytest.mark.slow` - Takes > 1 second to run
 
 ## Troubleshooting
 
 ### "No module named rclpy"
 
-ROS2 is not sourced. Run:
-```bash
-source /opt/ros/humble/setup.bash
-```
+The test did not run in a pixi environment. Use `pixi run -e dev` (mock suite) or
+`pixi run -e full` (live tests).
 
 ### "Gazebo not available" errors
 
@@ -70,19 +75,7 @@ Gazebo is not running, or runs in another `GZ_PARTITION`.
 
 ### Test timeouts
 
-Some tests may timeout if:
-- Gazebo is slow to start (increase timeout in test)
-- System is under heavy load
-- Network issues with ROS2 daemon
-
-### Import errors
-
-Make sure you're in the project root and the source directory is in PYTHONPATH:
-```bash
-cd <path_to_gazebo_mcp_package>
-export PYTHONPATH=$PYTHONPATH:$(pwd)/src
-pytest tests/ -v
-```
+A slow or loaded machine can need a higher `--timeout`.
 
 ## Adding New Tests
 
@@ -127,8 +120,3 @@ def test_my_integration(gazebo_available):
 ## Continuous Integration
 
 CI runs the mock suite (`.github/workflows/ci.yml`). Live tests are not run in CI.
-
-For Gazebo tests in CI, you'll need:
-1. ROS2 Humble/Jazzy installed
-2. Gazebo Harmonic installed
-3. Virtual display (Xvfb) for headless Gazebo
