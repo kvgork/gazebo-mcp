@@ -4,6 +4,50 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Breaking changes
+
+The next release is 0.5.0. Code that imports the package can break; tool names,
+schemas and results are unchanged. Removed, all unused by the server:
+
+- Modules `gazebo_mcp.config`, `gazebo_mcp.utils.profiler` and
+  `gazebo_mcp.bridge.world_provisioner`.
+- `GazeboBridgeNode.provisioner`.
+- `gazebo_mcp.utils.converters`: `json_to_ros_msg`, `poses_to_dict_list`,
+  `dict_list_to_poses`.
+- `gazebo_mcp.utils.geometry.wrap_to_pi` (use `normalize_angle`).
+- `gazebo_mcp.utils.logger`: `log_sensor_event`, `log_world_event`,
+  `set_global_log_level`, `configure_file_logging`, `timed_operation`.
+- `gazebo_mcp.utils.validators`: `validate_directory_path`, `validate_parameters`.
+- The dependencies `pydantic` and `pyyaml` are no longer declared (`mcp` still
+  installs `pydantic`), and `types-pyyaml` and the `docs` extra are gone.
+
+### Removed
+
+- Scripts that could not work or had a replacement: metrics viewer, asset
+  generator, Humble bridge and TF relay scripts, world proxy, old adapter and
+  protocol test scripts.
+- `install_mcp_global.sh`, `uninstall_mcp_global.sh` and
+  `verify_mcp_installation.sh`: they targeted Humble. Use the plugin or
+  `run_mcp.sh --setup`.
+- `deployment/`: the install script and systemd unit did not work.
+- `package.xml`, `requirements.txt` and `requirements-dev.txt`: the package never
+  built with colcon, and `pyproject.toml` lists the dependencies.
+- Unused configuration, launch files, worlds, model manifest copy and Git LFS
+  rules.
+- The old demos, examples and tutorials: they crashed, did not use MCP or linked to
+  missing files.
+- Outdated guides, API reference, diagrams page and `MCP_SETUP_GUIDE.md`. What was
+  still true is in `README.md`.
+- Finished and abandoned implementation plans.
+
+### Added
+
+- Three demos that use the MCP tools, with a guide in `demos/README.md`.
+- `scripts/check_docs.py`, which finds broken links and file names in the docs.
+- `docs/legacy-tools.md` and `docs/guides/actuation-safety.md`.
+
 ## [0.4.1] - 2026-12-27
 
 ### Changed
