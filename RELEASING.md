@@ -95,7 +95,9 @@ Set it up once, before the first upload:
    | Workflow name | `publish-pypi.yml` |
    | Environment name | `pypi` |
 
-3. Upload an existing release: Actions -> Publish to PyPI -> Run workflow, tag `v0.4.0`.
+3. Publish a release. The first one that can go to PyPI is v0.4.1: PyPI rejects the v0.4.0
+   files because of an unknown classifier. To retry an upload: Actions -> Publish to PyPI ->
+   Run workflow, with the tag.
 
 A pending publisher does **not** reserve the name; only the first upload does. Until then
 anyone can register `gazebo-mcp`, and `pip install gazebo-mcp` would run their code. Do not

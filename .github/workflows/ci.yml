@@ -83,13 +83,14 @@ jobs:
 
       - name: Build sdist + wheel
         run: |
-          python -m pip install --upgrade pip build twine
+          python -m pip install --upgrade pip build twine trove-classifiers
           # setuptools' build_py copies newer files into build/lib but never
           # removes deleted ones, so a stale tree can resurrect a removed module
           # into the wheel. Start clean.
           rm -rf build dist
           python -m build
           twine check dist/*
+          python scripts/check_classifiers.py dist/*.whl
 
       # Regression gate for the v0.3.0 packaging bug: the server package used to
       # live outside src/, so the wheel shipped without it and every installed

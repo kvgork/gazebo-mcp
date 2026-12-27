@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.4.1] - 2026-12-25
+## [0.4.1] - 2026-12-27
 
 ### Changed
 
@@ -22,6 +22,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The `/gazebo-mcp:setup` command, and a plugin icon.
 - A workflow that uploads a published release to PyPI. See `RELEASING.md`.
+
+### Fixed
+
+- Removed a package classifier that PyPI does not know, which made it reject the v0.4.0
+  upload. CI and the release workflow now check the classifiers.
 
 ## [0.4.0] - 2026-12-24
 

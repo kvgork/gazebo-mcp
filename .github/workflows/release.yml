@@ -29,10 +29,11 @@ jobs:
 
       - name: Build sdist + wheel
         run: |
-          python -m pip install --upgrade pip build twine
+          python -m pip install --upgrade pip build twine trove-classifiers
           rm -rf build dist
           python -m build
           twine check dist/*
+          python scripts/check_classifiers.py dist/*.whl
 
       # Refuse to publish a release whose tag disagrees with the packaged
       # version, or whose wheel is missing the server package.
