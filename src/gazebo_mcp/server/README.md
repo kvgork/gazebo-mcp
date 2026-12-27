@@ -85,8 +85,8 @@ it.
 
 ## How Gazebo Behaves
 
-Things the bridge code has to work around. Items 1 to 6 were measured on gz sim
-8.10 (December 2026).
+Things the bridge code has to work around. Items 1 to 6 and 9 were measured on
+gz sim 8.10 (December 2026).
 
 1. `reset {all: true}` also unpauses the world unless the same request has
    `pause: true`, and it removes models spawned at runtime.
@@ -106,10 +106,13 @@ Things the bridge code has to work around. Items 1 to 6 were measured on gz sim
    `]` (ROS to Gazebo) or `@` (both), then the gz type. One malformed argument makes
    it exit and bridge nothing. It also empties the frame names of `Pose_V`, so poses
    are read with `gz`. (Noted July 2026.)
-9. The `sim_interfaces` backend needs `ros2 launch ros_gz_sim gz_server.launch.py
-   world_sdf_file:=/path/to/world.sdf use_composition:=True create_own_container:=True`.
-   While paused, it applies spawn, set and delete commands only at the next step.
-   (Run live July 2026.)
+9. About one `gz` call in a thousand gets no answer although Gazebo is healthy. Reads
+   are asked again once. A step or reset is only sent again when the world statistics
+   show that the first request had no effect.
+10. The `sim_interfaces` backend needs `ros2 launch ros_gz_sim gz_server.launch.py
+    world_sdf_file:=/path/to/world.sdf use_composition:=True create_own_container:=True`.
+    While paused, it applies spawn, set and delete commands only at the next step.
+    (Run live July 2026.)
 
 ## Adding a Tool
 

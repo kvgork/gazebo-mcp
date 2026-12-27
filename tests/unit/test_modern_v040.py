@@ -1296,3 +1296,82 @@ def test_physics_of_a_restarted_foreign_world_is_forgotten(gz, adapter, monkeypa
     assert run(adapter.get_physics(W))["rtf"] == 0.1
     gz.iterations = 5
     assert "rtf" not in run(adapter.get_physics(W))
+
+
+# One lost gz call: about 1 in 1000 gets no answer from a healthy Gazebo.
+
+
+def lose_call(monkeypatch, name, nth=1, count=1, before=lambda *args, **kwargs: None):
+    """Calls ``nth`` .. ``nth + count - 1`` of ``gz_cli.name`` get no answer."""
+    real, calls = getattr(gz_cli, name), []
+
+    def flaky(*args, **kwargs):
+        calls.append(kwargs)
+        if nth <= len(calls) < nth + count:
+            before(*args, **kwargs)
+            return False if name == "world_control" else None
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(gz_cli, name, flaky)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("name", "call"),
+    [
+        ("world_stats", lambda adapter: adapter.get_world_stats(W)),
+        ("scene_model_names", lambda adapter: adapter.list_entities(W)),
+        ("scene_model_names", lambda adapter: adapter.get_entity_states(W)),
+        ("pose_snapshot", lambda adapter: adapter.get_entity_states(W)),
+        ("contact_topics", lambda adapter: adapter._contact_topics(W)),
+        ("world_control", lambda adapter: adapter.pause_simulation(W)),
+        ("world_control", lambda adapter: adapter.reset_simulation(W)),
+    ],
+)
+def test_one_lost_call_is_asked_again(gz, clock, adapter, monkeypatch, name, call):
+    gz.contact = [contact_topic(0)]
+    expected = run(call(adapter))
+    calls = lose_call(monkeypatch, name)
+    gz.paused = False  # so that a pause has something to do
+    answer = run(call(adapter))
+    assert answer == expected or name == "world_stats"  # a running world moves on
+    assert len(calls) == 2
+    # Two in a row are a failure, not a reason to go on asking.
+    calls = lose_call(monkeypatch, name, count=99)
+    gz.paused = False
+    with pytest.raises(GazeboMCPError):
+        run(call(adapter))
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("nth", [1, 2, 3, 4])
+def test_a_step_survives_any_lost_statistics_read(gz, clock, adapter, monkeypatch, nth):
+    def wait_for_nothing(*args, **kwargs):
+        clock[0] += 3.0  # as long as a real read waits
+
+    lose_call(monkeypatch, "world_stats", nth, before=wait_for_nothing)
+    assert run(adapter.step(100, W))["iterations"] == 1100
+
+
+def test_a_lost_step_request_is_sent_again(gz, clock, adapter, monkeypatch):
+    calls = lose_call(monkeypatch, "world_control")
+    result = run(adapter.step(100, W))
+    assert len(calls) == 2
+    assert result["iterations"] == 1100 and "overshoot" not in result
+
+
+def test_a_step_whose_reply_was_lost_is_not_done_twice(gz, clock, adapter, monkeypatch):
+    calls = lose_call(monkeypatch, "world_control", before=gz.world_control)
+    result = run(adapter.step(100, W))
+    assert len(calls) == 1
+    assert result["iterations"] == 1100 and "overshoot" not in result
+
+
+def test_a_step_is_not_repeated_when_its_effect_is_unknown(gz, clock, adapter, monkeypatch):
+    silent = lambda *args, **kwargs: monkeypatch.setattr(  # noqa: E731
+        gz_cli, "world_stats", lambda world, timeout=3.0: None
+    )
+    calls = lose_call(monkeypatch, "world_control", count=99, before=silent)
+    with pytest.raises(GazeboServiceError):
+        run(adapter.step(100, W))
+    assert len(calls) == 1

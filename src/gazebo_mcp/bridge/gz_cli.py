@@ -39,9 +39,6 @@ def gz_bin() -> str | None:
     return shutil.which("gz")
 
 
-_ANSI = re.compile(r"\x1b\[[0-9;]*m")
-
-
 def run_gz(args: list[str], timeout: float) -> subprocess.CompletedProcess | None:
     """Run ``gz <args>``; ``None`` when there is no binary or it timed out."""
     binary = gz_bin()

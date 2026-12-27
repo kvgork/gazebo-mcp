@@ -178,10 +178,15 @@ def enforce_joint(
     - any other mode: passthrough (mode validation lives in the tool layer).
 
     With ``cfg.strict_bounds`` True, raises :class:`ActuationBoundsExceeded`
-    instead of clamping.
+    instead of clamping. A value that is not finite is always refused.
     """
     v = float(value)
     if mode == "pos":
+        if not math.isfinite(v):
+            raise ActuationBoundsExceeded(
+                f"joint '{joint}' pos value is non-finite: {v}",
+                details={"kind": "joint_pos", "model": model, "joint": joint, "value": v},
+            )
         if limits is None:
             return v
         lower, upper = float(limits[0]), float(limits[1])

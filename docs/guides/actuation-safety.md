@@ -88,9 +88,8 @@ backend and for legacy tools too.
 - **Over a limit.** By default the value is reduced to the limit and sent. Force and
   torque vectors keep their direction. The result has `clamped: true`, the values
   sent and the values you asked for. With `GAZEBO_STRICT_BOUNDS=1` the command is
-  refused with `ACTUATION_BOUNDS_EXCEEDED`. Forces, torques, joint velocities and
-  joint efforts that are not finite numbers are always refused. A joint position is
-  not checked for that yet.
+  refused with `ACTUATION_BOUNDS_EXCEEDED`. A value that is not a finite number is
+  always refused.
 - **Joint positions.** A position outside the `lower` and `upper` of the manifest is
   refused with `JOINT_LIMIT_EXCEEDED`. Give both: a joint with only one of them has no
   position limit.

@@ -8,8 +8,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking changes
 
-The next release is 0.5.0. Code that imports the package can break; tool names,
-schemas and results are unchanged. Removed, all unused by the server:
+The next release is 0.5.0. Code that imports the package can break; tool names
+and schemas are unchanged. Removed, all unused by the server:
 
 - Modules `gazebo_mcp.config`, `gazebo_mcp.utils.profiler` and
   `gazebo_mcp.bridge.world_provisioner`.
@@ -41,6 +41,14 @@ schemas and results are unchanged. Removed, all unused by the server:
 - Outdated guides, API reference, diagrams page and `MCP_SETUP_GUIDE.md`. What was
   still true is in `README.md`.
 - Finished and abandoned implementation plans.
+
+### Fixed
+
+- The server no longer reports `GAZEBO_NOT_RUNNING` or a refused step when a single
+  query to a healthy Gazebo gets lost, which happens about once in a thousand. It
+  asks once more, and never does a step twice.
+- `actuate_joint` with `mode="pos"` refuses NaN and infinite values, as the other
+  modes already did.
 
 ### Added
 

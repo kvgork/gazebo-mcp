@@ -20,9 +20,6 @@ Finished and abandoned plans were removed. Read one with `git show 19a4644:docs/
 
 ## Actuation
 
-- **Bug:** `actuate_joint` with `mode="pos"` accepts NaN and sends it. The range check in
-  `tools/actuate.py` is false for NaN, and `enforce_joint` skips values without limits.
-  Velocity, effort, wrenches and trajectories do refuse it.
 - A wrench ignores `duration` (idea: schedule a `clear_wrench`), and
   `actuate_wrench` cannot target a link.
 - The publisher cache is keyed by topic and ignores the message type.
