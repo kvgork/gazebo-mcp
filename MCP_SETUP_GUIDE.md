@@ -79,7 +79,11 @@ Or install it as a plugin, in which case no manual registration is needed:
 ```
 /plugin marketplace add kvgork/gazebo-mcp
 /plugin install gazebo-mcp@gazebo-mcp
+/gazebo-mcp:setup
 ```
+
+The setup command downloads the simulator environment once (about 1 GB) into the
+plugin's data folder. Afterwards, open `/mcp` and reconnect `gazebo`.
 
 Either way, confirm it is registered:
 

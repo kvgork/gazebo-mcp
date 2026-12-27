@@ -35,8 +35,8 @@ python -m venv /tmp/smoke && /tmp/smoke/bin/pip install dist/*.whl
 REPO=$PWD; (cd /tmp && GAZEBO_BACKEND=mock /tmp/smoke/bin/python "$REPO/scripts/wheel_smoke.py")
 
 # 4. tag and push — the release workflow builds and attaches the artifacts
-git tag -a v0.4.0 -m "gazebo-mcp v0.4.0"
-git push origin v0.4.0
+git tag -a vX.Y.Z -m "gazebo-mcp vX.Y.Z"
+git push origin vX.Y.Z
 ```
 
 The `release` workflow runs the mock suite and the wheel smoke test, drafts the
@@ -70,44 +70,48 @@ claude plugin validate .          # if the CLI is available
 python -c "import json; [json.load(open(p)) for p in ('.claude-plugin/plugin.json','.claude-plugin/marketplace.json','.mcp.json','server.json')]"
 ```
 
-To additionally list in Anthropic's community marketplace, submit the repo at
-<https://platform.claude.com/plugins/submit> (requires a Team/Enterprise org).
+To list it in Anthropic's plugin directory as well, submit it at
+<https://claude.ai/directory/manage> (needs a paid claude.ai plan). First run
+`claude plugin validate . --profile directory --strict`.
 
-## 3. MCP registry — prepared, not yet submitted
+## 3. PyPI
 
-`server.json` is written and version-locked to `pyproject.toml`, but **it has not
-been published**, because it declares a `pypi` package (`gazebo-mcp`) that does
-not exist on PyPI yet. Publishing the registry entry before the package exists
-would list a server nobody can install.
+`.github/workflows/publish-pypi.yml` uploads the files attached to a published GitHub
+release. It runs when you publish a release, or by hand for an existing tag. It uses
+trusted publishing, so no password or token is stored. **An upload is permanent:** a
+version number cannot be used again, even after deleting it.
 
-> **Claim the PyPI name before advertising it.** `gazebo-mcp` is currently
-> unregistered on PyPI. Anyone can register it and own the name that this repo's
-> `server.json` points at, and `pip install gazebo-mcp` would then execute their
-> code inside a ROS workspace. Do not link or publish an install instruction that
-> uses the PyPI name until step 1 below has actually run — and if publishing
-> keeps getting deferred, upload a placeholder to hold the name.
+Set it up once, before the first upload:
 
-Order of operations when you decide to publish:
+1. On GitHub: Settings -> Environments -> New environment, named `pypi`. Add yourself as
+   a required reviewer if every upload should wait for your approval.
+2. On <https://pypi.org/manage/account/publishing/>, add a pending publisher:
+
+   | Field | Value |
+   |-------|-------|
+   | PyPI project name | `gazebo-mcp` |
+   | Owner | `kvgork` |
+   | Repository name | `gazebo-mcp` |
+   | Workflow name | `publish-pypi.yml` |
+   | Environment name | `pypi` |
+
+3. Upload an existing release: Actions -> Publish to PyPI -> Run workflow, tag `v0.4.0`.
+
+A pending publisher does **not** reserve the name; only the first upload does. Until then
+anyone can register `gazebo-mcp`, and `pip install gazebo-mcp` would run their code. Do not
+advertise that command before the upload.
+
+## 4. MCP registry
+
+`server.json` is written and version-locked to `pyproject.toml`, but not published. It
+points at the PyPI package, so publish that first.
 
 ```bash
-# 1. publish to PyPI first (this is the gate)
-pixi run -e dev python -m build
-pixi run -e dev python -m twine upload dist/*
-
-# 2. confirm the ownership marker is present in README.md
-grep -F '<!-- mcp-name: io.github.kvgork/gazebo-mcp -->' README.md
-
-# 3. publish the registry entry
+grep -F '<!-- mcp-name: io.github.kvgork/gazebo-mcp -->' README.md   # ownership marker
 mcp-publisher login github         # OAuth; the io.github.kvgork/* namespace
 mcp-publisher publish
-
-# 4. verify
 curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.kvgork/gazebo-mcp"
 ```
-
-If you would rather not publish to PyPI, the alternative is an `mcpb` bundle
-attached to a GitHub Release and referenced from `server.json` with its SHA256 —
-more work, and a worse install story for a package that needs local ROS2 anyway.
 
 Note that `Development Status :: 3 - Alpha` in `pyproject.toml` is deliberate. Do
 not claim `Production/Stable` in the same release that first ships an installable

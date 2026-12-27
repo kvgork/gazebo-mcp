@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-25
+
+### Changed
+
+- **Installing the environment is a separate step.** `run_mcp.sh` used to download about
+  1 GB during the first start, longer than an MCP client waits. Without the environment
+  it now stops at once and names the command: `/gazebo-mcp:setup` for the plugin,
+  `./run_mcp.sh --setup` for a clone. An environment you already installed in a clone
+  keeps working; plugin users run the setup command once.
+- The plugin keeps the environment in its data folder, so an update no longer
+  downloads it again.
+- `run_mcp.sh` uses the versions in `pixi.lock` as they are and never rewrites the file.
+- The plugin passes on `GAZEBO_BACKEND` and `GAZEBO_WORLD_NAME` from your shell.
+
+### Added
+
+- The `/gazebo-mcp:setup` command, and a plugin icon.
+- A workflow that uploads a published release to PyPI. See `RELEASING.md`.
+
 ## [0.4.0] - 2026-12-24
 
 The server now reports what Gazebo did, or says that it does not know. Several
@@ -278,5 +297,6 @@ into this entry.
 
 - Initial tagged release.
 
+[0.4.1]: https://github.com/kvgork/gazebo-mcp/releases/tag/v0.4.1
 [0.4.0]: https://github.com/kvgork/gazebo-mcp/releases/tag/v0.4.0
 [0.1.0]: https://github.com/kvgork/gazebo-mcp/releases/tag/v0.1.0

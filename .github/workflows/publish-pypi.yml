@@ -1,0 +1,52 @@
+name: Publish to PyPI
+
+# Uploads the files attached to a published GitHub release, so PyPI gets exactly what
+# the release workflow tested and a person reviewed. Uses trusted publishing: no
+# password or token is stored. Setup: RELEASING.md, section 3.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of a published release (e.g. v0.4.0)"
+        required: true
+
+permissions: {}
+
+jobs:
+  publish:
+    name: Upload the release files
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/gazebo-mcp/
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download the release files
+        run: |
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != "false" ]; then
+            echo "$TAG is not a published release" >&2
+            exit 1
+          fi
+          gh release download "$TAG" --dir dist --pattern '*.whl' --pattern '*.tar.gz'
+
+      - name: Check that the files belong to the tag
+        run: |
+          version="${TAG#v}"
+          expected="$(printf '%s\n' "gazebo_mcp-$version-py3-none-any.whl" "gazebo_mcp-$version.tar.gz")"
+          found="$(cd dist && LC_ALL=C ls -1)"
+          if [ "$found" != "$expected" ]; then
+            printf 'expected:\n%s\nfound:\n%s\n' "$expected" "$found" >&2
+            exit 1
+          fi
+
+      - name: Upload
+        uses: pypa/gh-action-pypi-publish@release/v1

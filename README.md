@@ -43,12 +43,18 @@ plugin or package install can provide those for you.
 ```
 /plugin marketplace add kvgork/gazebo-mcp
 /plugin install gazebo-mcp@gazebo-mcp
+/gazebo-mcp:setup
 ```
+
+The last command installs the Gazebo and ROS2 environment with
+[pixi](https://pixi.sh): once, about 1 GB to download and 4.5 GB on disk. Until then the
+server fails to connect. Afterwards, open `/mcp` and reconnect `gazebo`. Plugin updates
+reuse the environment.
 
 The plugin registers one stdio server, launched via `run_mcp.sh`, which prefers
 this repo's pixi environment and falls back to a sourced system ROS2.
 
-**Registering it by hand** (any MCP client), after cloning and `pixi install`:
+**Registering it by hand** (any MCP client), after cloning and `./run_mcp.sh --setup`:
 
 ```bash
 claude mcp add gazebo -- /path/to/gazebo-mcp/run_mcp.sh
@@ -71,8 +77,8 @@ Or point your client's config at the console script directly:
 your client. Set `GAZEBO_BACKEND=mock` to explore the tools with no simulator at
 all.
 
-`run_mcp.sh` uses the pixi `sim` environment, which contains Gazebo. Run
-`pixi install -e sim` once before your client starts the server.
+`run_mcp.sh` uses the pixi `sim` environment, which contains Gazebo. Install it once
+with `./run_mcp.sh --setup`; without it the launcher stops and says so.
 
 > **Mock data is only served when you ask for it.** With no Gazebo the tools
 > return errors. `GAZEBO_BACKEND=mock` gives a made-up world.
