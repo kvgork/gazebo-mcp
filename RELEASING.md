@@ -19,8 +19,8 @@ The version is written in the files below. CI fails if one of them disagrees wit
 `src/gazebo_mcp/__init__.py` reads `__version__` from the installed package
 metadata, so it needs no edit.
 
-1. Bump the versions, and add a `## [X.Y.Z]` section to `CHANGELOG.md`. The release
-   workflow fails without it.
+1. Bump the versions, and rename `## [Unreleased]` in `CHANGELOG.md` to
+   `## [X.Y.Z] - YYYY-MM-DD`. The release workflow fails without that section.
 2. Check locally. All of these must pass:
 
    ```bash
@@ -28,8 +28,7 @@ metadata, so it needs no edit.
    pixi run -e dev python scripts/check_docs.py
    pixi run -e dev pytest -q -m "not gazebo"
    pixi run -e full pytest -q -m "not gazebo"   # the same suite in the full environment
-   # live tests: run each test_v040_live_*.py file and test_demos_live.py on its
-   # own, as tests/README.md describes
+   # live tests: run each file on its own, as tests/README.md describes
 
    python -m venv /tmp/build && /tmp/build/bin/pip install build twine trove-classifiers
    rm -rf build dist                            # a stale build/ can bring back deleted modules

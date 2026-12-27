@@ -171,6 +171,7 @@ class GazeboMCPLogger:
         """Log model-related event."""
         self.info(f"Model {event}", model_name=model_name, **details)
 
+
 class JSONFormatter(logging.Formatter):
     """
     JSON formatter for structured logging.

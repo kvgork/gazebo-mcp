@@ -66,7 +66,7 @@ gives `UNKNOWN_JOINT`. Point `GAZEBO_MODEL_MANIFEST` at a JSON file:
 }}}
 ```
 
-Without the variable the server uses
+The server reads the file once: restart it after an edit. Without the variable it uses
 [`jetank_manifest.json`](../../src/gazebo_mcp/data/jetank_manifest.json), which only
 describes the `jetank` robot.
 
@@ -88,15 +88,18 @@ backend and for legacy tools too.
 - **Over a limit.** By default the value is reduced to the limit and sent. Force and
   torque vectors keep their direction. The result has `clamped: true`, the values
   sent and the values you asked for. With `GAZEBO_STRICT_BOUNDS=1` the command is
-  refused with `ACTUATION_BOUNDS_EXCEEDED`. A value that is not a finite number is
-  always refused.
+  refused with `ACTUATION_BOUNDS_EXCEEDED`. Forces, torques, joint velocities and
+  joint efforts that are not finite numbers are always refused. A joint position is
+  not checked for that yet.
 - **Joint positions.** A position outside the `lower` and `upper` of the manifest is
-  refused with `JOINT_LIMIT_EXCEEDED`.
+  refused with `JOINT_LIMIT_EXCEEDED`. Give both: a joint with only one of them has no
+  position limit.
 - **Trajectories.** With `joint_names`, every position is checked against the
   manifest. Without it, only the shape and the timing are checked, and positions that
   are not finite are refused.
 - **Persistent wrenches.** One that would exceed the maximum is refused. Free a slot
-  with `actuate_clear_wrench`; removing the model frees it too.
+  with `actuate_clear_wrench` or by removing the model with `scene_remove`. A
+  `world_reset` removes spawned models but does not free their slots.
 - **Rate limit.** It applies to `actuate_wrench`, not to joint commands. A throttled
   call fails: `ACTUATE_OP_FAILED`, or `ACTUATION_BOUNDS_EXCEEDED` with strict bounds.
   It is not queued.
@@ -108,8 +111,8 @@ backend and for legacy tools too.
 `gz://sensor/{name}` resources do not stream data.
 
 1. Every `resources/read` takes a new sample. `{name}` is a name from `sensor_list`.
-2. `resources/subscribe` sends one `notifications/resources/updated` at once. It
-   holds only the URI, no data.
+2. `resources/subscribe` sends one `notifications/resources/updated` if a sample can
+   be taken at that moment, so not on a paused world. It holds only the URI, no data.
 3. Nothing in the server sends further updates on its own.
 
 The server does not advertise the `subscribe` capability, although it handles the

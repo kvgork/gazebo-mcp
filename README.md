@@ -36,13 +36,13 @@ A tool reports what Gazebo did or returns an error code. A value it cannot know 
 The server drives a real simulator, so ROS 2 and Gazebo must be on the same machine.
 No plugin or Python package can provide them for you. You have two options:
 
-- **[pixi](https://pixi.sh) (recommended), on 64-bit Linux.** The repository pins
+- **[pixi](https://pixi.sh) (recommended), on x86-64 Linux.** The repository pins
   ROS 2 Jazzy and Gazebo in `pixi.lock`; no `apt` or `/opt/ros` is needed.
 - **Your own install.** ROS 2 Jazzy, `ros_gz`, Gazebo Harmonic (the `gz` command on
   `PATH`) and Python 3.10 or newer.
 
 Tested with Gazebo Harmonic. The `classic` backend for Gazebo Classic 11 is
-deprecated.
+deprecated, and cannot spawn or delete models under pixi, which has no `gazebo_msgs`.
 
 ## Connect it to Claude
 
@@ -91,13 +91,16 @@ ROS 2 and uses the installed package.
 
 ### From PyPI, with your own ROS 2
 
+Use the Python your ROS 2 was built for (3.12 for Jazzy):
+
 ```bash
-pip install gazebo-mcp
+python3 -m venv --system-site-packages gazebo-mcp-env
+gazebo-mcp-env/bin/pip install gazebo-mcp
 ```
 
 This installs the server only. Source your ROS 2 setup file in the shell that starts
-the client, and use `gazebo-mcp-server` (or `python -m gazebo_mcp`) as the command in
-the configuration above.
+the client, and use the full path of `gazebo-mcp-env/bin/gazebo-mcp-server` as the
+command in the configuration above.
 
 To look at the tools without any simulator, set `GAZEBO_BACKEND=mock`. It gives a
 made-up world.
@@ -202,7 +205,7 @@ Set them in the environment of the server.
 |----------|--------|
 | `GAZEBO_BACKEND` | `modern` (default), `classic`, `sim_interfaces`, `auto` or `mock`. `auto` never picks mock |
 | `GAZEBO_WORLD_NAME` | World used when a tool gets none and the server started none (default `empty`) |
-| `GAZEBO_TIMEOUT` | Seconds to wait for a ROS service call (default `5.0`) |
+| `GAZEBO_TIMEOUT` | Seconds to wait for a ROS service call or a `gz` read (default `5.0`) |
 | `GAZEBO_MODEL_MANIFEST` | JSON file with the joints and limits of your models, for `actuate_joint`. See [the guide](https://github.com/kvgork/gazebo-mcp/blob/main/docs/guides/actuation-safety.md) |
 | `GAZEBO_SIM_INTERFACES_NS` | Service namespace of the `sim_interfaces` backend (default `/gz_server`) |
 | `GAZEBO_LEGACY_TOOLS` | `1` registers the 69 legacy tools |
@@ -251,7 +254,9 @@ server's environment.
 
 ## Error codes
 
-Failed calls return `success: false` with an `error_code` and suggestions.
+Failed calls return `success: false` with an `error_code` and suggestions. A code that
+ends in `_FAILED` and is not listed here means the call failed for the reason in
+`error`.
 
 | Code | Meaning |
 |------|---------|
@@ -273,7 +278,7 @@ Failed calls return `success: false` with an `error_code` and suggestions.
 | `WORLD_FILE_NOT_FOUND`, `INVALID_SDF`, `RECORD_PATH_NOT_EMPTY`, `RECORDING_EMPTY`, `LOG_NOT_FOUND` | Files and recordings |
 | `FILE_EXISTS`, `DIRECTORY_NOT_FOUND`, `WORLD_SAVE_FAILED` | Saving |
 | `NOT_IMPLEMENTED` | This backend cannot do it |
-| `INVALID_ARGUMENT`, `INVALID_EXPECT`, `INVALID_RUNS` | Bad input |
+| `INVALID_ARGUMENT`, `INVALID_EXPECT`, `INVALID_RUNS`, `INVALID_RESOLUTION`, `INVALID_PARAM_VALUE` | Bad input |
 
 ## Safety
 

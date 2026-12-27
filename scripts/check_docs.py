@@ -1,6 +1,8 @@
 """Fail on broken links, anchors and mentions of repo paths in the Markdown files.
 
-Skips CHANGELOG.md, which names removed files on purpose. Usage: python scripts/check_docs.py
+Skips CHANGELOG.md, which names removed files on purpose. A path in plain text is only
+checked if it starts with a folder of this repo and ends in a file extension.
+Usage: python scripts/check_docs.py
 """
 
 import re
@@ -9,10 +11,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO_URL = re.compile(r"https://github\.com/kvgork/gazebo-mcp/(?:blob|tree)/main/")
+REPO_URL = re.compile(r"https://(?:github\.com/kvgork/gazebo-mcp/(?:blob|tree|raw)|raw\.githubusercontent\.com/kvgork/gazebo-mcp)/main/")
+REPO_FILE = re.compile(REPO_URL.pattern + r"([\w./-]*\w)")
 LINK = re.compile(r"\]\((?!https?:|mailto:)([^)\s]+)[^)]*\)")
-TOP_DIRS = "config|demos|deployment|docs|examples|launch|models|scripts|skills|src|tests|tutorials|worlds"
-MENTION = re.compile(rf"(?<![\w./-])((?:{TOP_DIRS})/[\w./-]+\.\w+)")
+TOP_DIRS = r"\.github|config|demos|deployment|docs|examples|launch|models|scripts|skills|src|tests|tutorials|worlds"
+MENTION = re.compile(rf"(?<![\w./-])(?:\./)?((?:{TOP_DIRS})/[\w./-]+\.\w+)")
 
 
 def markdown_files() -> list[Path]:
@@ -34,16 +37,19 @@ def anchors(path: Path) -> set[str]:
 
 
 def problems(path: Path):
+    in_code = False
     for number, line in enumerate(path.read_text().splitlines(), 1):
         local = REPO_URL.sub("/", line)  # a link to this repo on GitHub is a link to the file
-        for link in LINK.findall(local):
+        if line.lstrip().startswith(("```", "~~~")):
+            in_code = not in_code
+        for link in [] if in_code else LINK.findall(local):  # code can look like a link
             name, _, anchor = link.partition("#")
             target = path if not name else ROOT / name[1:] if name[0] == "/" else path.parent / name
             if not target.exists():
                 yield number, f"{link} does not exist"
             elif anchor and target.suffix == ".md" and anchor not in anchors(target):
                 yield number, f"{link}: no heading makes this anchor"
-        for name in MENTION.findall(line):
+        for name in dict.fromkeys(MENTION.findall(line) + REPO_FILE.findall(line)):
             if not (ROOT / name).exists():
                 yield number, f"{name} does not exist"
 

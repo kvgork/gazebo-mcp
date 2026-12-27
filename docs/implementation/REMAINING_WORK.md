@@ -20,6 +20,9 @@ Finished and abandoned plans were removed. Read one with `git show 19a4644:docs/
 
 ## Actuation
 
+- **Bug:** `actuate_joint` with `mode="pos"` accepts NaN and sends it. The range check in
+  `tools/actuate.py` is false for NaN, and `enforce_joint` skips values without limits.
+  Velocity, effort, wrenches and trajectories do refuse it.
 - A wrench ignores `duration` (idea: schedule a `clear_wrench`), and
   `actuate_wrench` cannot target a link.
 - The publisher cache is keyed by topic and ignores the message type.
@@ -39,6 +42,8 @@ Finished and abandoned plans were removed. Read one with `git show 19a4644:docs/
   version).
 - Legacy `gazebo_list_models` output and docstrings mention `ResultFilter`, which
   this repository does not ship.
+- Some error suggestions still name ROS 2 Humble and Gazebo Classic commands
+  (`utils/exceptions.py`, `utils/operation_result.py`, `tools/world_tools.py`).
 - mypy is advisory in CI, and there is no formatter.
 - Idea: attach to a running world whose name is not configured. Today
   `WORLD_NOT_FOUND` lists the names.
@@ -47,7 +52,7 @@ Finished and abandoned plans were removed. Read one with `git show 19a4644:docs/
 
 ## Later proposals
 
-- Remove the 46 mock-only legacy functions.
+- Remove the 46 mock-only legacy functions, or all 69 legacy tools.
 - Remove `utils/metrics.py`: legacy tools write to it and nothing reads it.
 
 ## Future work
@@ -61,7 +66,6 @@ Finished and abandoned plans were removed. Read one with `git show 19a4644:docs/
 - Per-HTTP-session worlds on a real backend.
 - A path root for the lifecycle tools.
 - A memory cap on the launched Gazebo.
-- Removing the 69 legacy tools.
 - Replaying a recording that contains a world reset (today the scene is empty).
 - `confirm_unmanaged` for `sim_reset` and `gazebo_reset_simulation`, which reset a
   world this server did not start without asking.

@@ -29,9 +29,6 @@ htmlcov/
 .ruff_cache/
 .tox/
 
-# Docs build
-site/
-
 # Translation
 *.mo
 

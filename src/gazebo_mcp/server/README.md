@@ -107,7 +107,9 @@ Things the bridge code has to work around. Items 1 to 6 were measured on gz sim
    it exit and bridge nothing. It also empties the frame names of `Pose_V`, so poses
    are read with `gz`. (Noted July 2026.)
 9. The `sim_interfaces` backend needs `ros2 launch ros_gz_sim gz_server.launch.py
-   use_composition:=True create_own_container:=True`. (Run live July 2026.)
+   world_sdf_file:=/path/to/world.sdf use_composition:=True create_own_container:=True`.
+   While paused, it applies spawn, set and delete commands only at the next step.
+   (Run live July 2026.)
 
 ## Adding a Tool
 
@@ -117,6 +119,8 @@ Things the bridge code has to work around. Items 1 to 6 were measured on gz sim
    are all an agent sees.
 3. Add the name to `LEAN_TOOL_NAMES` and update the surface tests in
    `tests/integration/test_v040_surface.py`.
+4. Update the number of tools in `scripts/wheel_smoke.py`, in
+   `tests/unit/test_release_review_fixes.py` and in `README.md`.
 
 ## Tests
 

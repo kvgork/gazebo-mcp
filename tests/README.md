@@ -31,10 +31,11 @@ by hand.
 
 ### Live tests
 
-They need the `full` pixi environment (`pixi install -e full`). The files are
-`test_v040_live_*.py` and `test_demos_live.py` in `tests/integration/`. The first
-use `worlds/v040_test.sdf` or worlds they write themselves; the helpers are in
-`live_gz.py`. `test_v040_negative_control.py` (part of the mock suite) checks that
+They need the `full` pixi environment (`pixi install -e full`). List the files with
+`git grep -lE '^pytestmark.*gazebo|^ *@pytest.mark.gazebo' tests`. Those in
+`tests/integration/` start their own Gazebo; `test_v040_live_*.py` and
+`test_demos_live.py` share the helpers in `live_gz.py`. `tests/test_integration.py`
+needs a Gazebo and a bridge that already run. `test_v040_negative_control.py` (part of the mock suite) checks that
 mock results do not pass as real ones.
 
 Run one file at a time with this wrapper. It isolates the simulator and caps its
@@ -56,8 +57,8 @@ The demo tests take longer: use `--timeout=300` for `test_demos_live.py`.
 
 Tests are marked with these pytest markers:
 
-- `@pytest.mark.ros2` - Requires ROS2 to be sourced
-- `@pytest.mark.gazebo` - Requires Gazebo to be running
+- `@pytest.mark.ros2` - Requires ROS2; skipped unless you pass `--with-ros2`
+- `@pytest.mark.gazebo` - Requires Gazebo; skipped unless you pass `--with-gazebo`
 - `@pytest.mark.slow` - Takes > 1 second to run
 
 ## Troubleshooting

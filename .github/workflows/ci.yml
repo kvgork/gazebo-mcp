@@ -180,7 +180,7 @@ jobs:
       - name: Check manifests parse and versions agree
         run: |
           python - <<'PY'
-          import json, pathlib, re, sys, tomllib
+          import json, pathlib, sys, tomllib
 
           version = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"]
           errors = []

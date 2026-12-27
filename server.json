@@ -20,7 +20,7 @@
       "environmentVariables": [
         {
           "name": "GAZEBO_BACKEND",
-          "description": "Gazebo generation to talk to: 'modern' (Fortress/Garden/Harmonic, default), 'classic' (deprecated), 'sim_interfaces' (REP-2018), or 'mock' for a simulator-free in-process backend.",
+          "description": "Gazebo generation to talk to: 'modern' (default, tested with Harmonic), 'classic' (deprecated), 'sim_interfaces' (REP-2018), or 'mock' for a simulator-free in-process backend.",
           "default": "modern",
           "isRequired": false
         },
