@@ -16,6 +16,7 @@ pip = "*"
 # Python libs (from conda-forge, not PyPI, so pip does not re-resolve them)
 mcp = ">=1.27,<2"
 pydantic = ">=2.0.0"
+# A test reads the release workflow with pyyaml (test_release_review_fixes.py).
 pyyaml = ">=6.0"
 
 # ROS2 Jazzy (RoboStack) — self-contained, no system /opt/ros needed
@@ -28,8 +29,8 @@ ros-jazzy-nav-msgs = "*"
 
 [pypi-dependencies]
 # Install this repo itself (editable) so `gazebo_mcp` + the
-# `gazebo-mcp-server` entry point are on PATH. Its runtime deps
-# (mcp/pydantic/pyyaml) are already satisfied by the conda packages above.
+# `gazebo-mcp-server` entry point are on PATH. Its runtime dependencies are
+# already satisfied by the conda packages above.
 gazebo-mcp = { path = ".", editable = true }
 
 [activation]
@@ -41,14 +42,13 @@ scripts = ["scripts/pixi_env_defaults.sh"]
 PYTHONUNBUFFERED = "1"
 
 [tasks]
-# Launch the unified MCP server over stdio (what an MCP client spawns). C3
-# retired the hand-rolled + low-level servers; `serve` now runs the unified app.
+# Launch the MCP server over stdio (what an MCP client spawns).
 serve = "python -m gazebo_mcp.fastmcp_server"
-# Same, via the installed console script (repointed to the unified server).
+# Same, via the installed console script.
 server = "gazebo-mcp-server"
-# Unified FastMCP app over stdio (explicit alias of `serve`).
+# Alias of `serve`.
 serve-fastmcp = "python -m gazebo_mcp.fastmcp_server"
-# P3: same unified FastMCP app over Streamable HTTP (opt-in; default port 8931).
+# The same server over Streamable HTTP (opt-in; default port 8931).
 serve-http = "python -m gazebo_mcp.fastmcp_server --http"
 
 # -------- optional feature: full Gazebo (gz) simulator + ros_gz bridge --------

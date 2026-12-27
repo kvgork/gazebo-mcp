@@ -5,9 +5,7 @@ include README.md
 include CHANGELOG.md
 include RELEASING.md
 include LICENSE
-include MCP_SETUP_GUIDE.md
 recursive-include src/gazebo_mcp/data *.json
-graft examples
 
 # Never ship developer/CI scaffolding or the simulation assets.
 exclude .mcp.json
@@ -18,6 +16,4 @@ prune .github
 prune .agent-state
 prune tests
 prune demos
-prune tutorials
 prune worlds
-prune models

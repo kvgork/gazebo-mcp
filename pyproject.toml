@@ -29,8 +29,8 @@ dependencies = [
     # MCP Server SDK
     "mcp>=1.27,<2",
 
-    # ROS2 Python client library (installed via ROS2 setup, not pip)
-    # "rclpy",  # Uncomment if installing via pip (not recommended)
+    # rclpy, the ROS2 Python client library, is not listed: it comes with a
+    # ROS2 install or with the pixi environment.
 
     # Configuration (used in config.py)
     "pydantic>=2.0.0",
@@ -73,9 +73,8 @@ Repository = "https://github.com/kvgork/gazebo-mcp"
 Issues = "https://github.com/kvgork/gazebo-mcp/issues"
 
 [project.scripts]
-# Unified FastMCP app is the sole server (P*-real C3 retired the hand-rolled +
-# low-level servers). The primary `gazebo-mcp-server` name is preserved but now
-# points at the unified server; `gazebo-mcp-fastmcp` is a kept alias.
+# There is one server. `gazebo-mcp-server` is its name; `gazebo-mcp-fastmcp` is
+# an alias of it.
 gazebo-mcp-server = "gazebo_mcp.fastmcp_server:main"
 gazebo-mcp-fastmcp = "gazebo_mcp.fastmcp_server:main"
 
@@ -87,9 +86,8 @@ where = ["src"]
 include = ["gazebo_mcp*"]
 
 [tool.setuptools.package-data]
-# Ship the JETANK model manifest as package data so the actuation tools resolve
-# it via importlib.resources when installed as a wheel (the repo models/ dir is
-# NOT shipped). See gazebo_mcp.tools.actuate._packaged_manifest_path.
+# Ship the JETANK model manifest as package data, so the actuation tools find it
+# via importlib.resources. See gazebo_mcp.tools.actuate._packaged_manifest_path.
 gazebo_mcp = ["data/*.json"]
 
 [tool.black]
@@ -135,9 +133,8 @@ strict_equality = true
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-# SOLE pytest config. A top-level pytest.ini used to shadow this whole block
-# (pytest warns "ignoring pytest config in pyproject.toml") which silently
-# disabled asyncio_mode/minversion/--strict-config. Do not re-add pytest.ini.
+# The only pytest config. Do not add a pytest.ini: pytest would then ignore this
+# whole block, including asyncio_mode, minversion and --strict-config.
 minversion = "7.0"
 addopts = [
     "--strict-markers",
@@ -146,8 +143,7 @@ addopts = [
 ]
 testpaths = ["tests"]
 # Repo root (so `tests.integration.*` helpers import) + src/ (so the package
-# resolves without an editable install). Replaces the hand-rolled
-# `sys.path.insert` preambles that every test module used to carry.
+# resolves without an editable install).
 pythonpath = [".", "src"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]

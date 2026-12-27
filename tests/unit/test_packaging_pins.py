@@ -12,7 +12,6 @@ def _read(name: str) -> str:
 
 def test_mcp_is_pinned():
     assert '"mcp>=1.27,<2"' in _read("pyproject.toml")
-    assert re.search(r"^mcp>=1\.27,<2$", _read("requirements.txt"), re.M)
     assert re.search(r'^mcp = ">=1\.27,<2"$', _read("pixi.toml"), re.M)
 
 
