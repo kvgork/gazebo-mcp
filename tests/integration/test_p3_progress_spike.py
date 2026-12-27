@@ -91,6 +91,13 @@ def test_953_progress_survives_streamable_http_in_order():
         """Report progress three times, then finish."""
         for p in PROGRESS_STEPS:
             await ctx.report_progress(progress=p, total=1.0)
+        # The client drops the callback when the result arrives, and the result can
+        # overtake every notification on its own stream. Hold it until the callback
+        # has fired once; an unwired progressToken still runs out this wait and fails.
+        for _ in range(100):
+            if callback_progress:
+                break
+            await anyio.sleep(0.05)
         return {"done": True, "steps": len(PROGRESS_STEPS)}
 
     handler_progress: list[float] = []
