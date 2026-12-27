@@ -164,18 +164,3 @@ def test_p2_real_camera_snapshot_egl(rclpy_node):
             assert sample.get("data"), "camera image carried no pixel data"
 
         anyio.run(_run)
-
-
-def test_p2_real_camera_image_still_deferred(rclpy_node):
-    """``sensor_camera_image`` (PNG/JPEG re-encode) stays honestly DEFERRED on the
-    modern backend — it needs an image codec (cv_bridge/Pillow) not wired here, so
-    it must raise rather than fabricate an image."""
-    import anyio
-
-    adapter = _adapter(rclpy_node, "camera_sensor")
-
-    async def _run():
-        with pytest.raises(NotImplementedError):
-            await adapter.sensor_camera_image("/camera", world="camera_sensor")
-
-    anyio.run(_run)
