@@ -39,13 +39,26 @@ def run_python(*arguments: str) -> subprocess.CompletedProcess:
             live_gz.nothing_left()
 
 
-@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM, signal.SIGKILL])
-def test_a_killed_demo_leaves_nothing_running(signum):
+PIXI = ["pixi", "run", "--frozen", "-e", "full", "python"]
+
+
+@pytest.mark.parametrize(
+    ("python", "signum"),
+    [
+        ([sys.executable], signal.SIGINT),
+        ([sys.executable], signal.SIGTERM),
+        ([sys.executable], signal.SIGKILL),
+        (PIXI, signal.SIGINT),  # as Ctrl+C does it: to pixi and to the demo
+        (PIXI, signal.SIGTERM),
+    ],
+)
+def test_a_killed_demo_leaves_nothing_running(python, signum):
     with live_gz.live_env("demos") as patch:
         patch.setenv("GAZEBO_MCP_PIXI_ENV", "full")
         demo = subprocess.Popen(
-            [sys.executable, "-u", str(DEMOS / "obstacle_course.py")],
+            [*python, "-u", str(DEMOS / "obstacle_course.py")],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ),
+            cwd=DEMOS.parent, start_new_session=True,
         )
         try:
             for line in demo.stdout:
@@ -53,12 +66,18 @@ def test_a_killed_demo_leaves_nothing_running(signum):
                     break
             running = " ".join(map(str, live_gz.partition_processes()))
             assert len(live_gz.partition_processes()) >= 3, running  # demo, bridge, gz
-            demo.send_signal(signum)
+            if python is PIXI:
+                os.killpg(demo.pid, signum)
+            else:
+                demo.send_signal(signum)
             errors = demo.communicate(timeout=60)[1]
         finally:
             demo.kill()
             live_gz.nothing_left(30)
-    assert demo.returncode == (-9 if signum == signal.SIGKILL else 130), errors
+    if python is not PIXI:  # pixi has an exit code of its own
+        assert demo.returncode == (-9 if signum == signal.SIGKILL else 130), errors
+    if signum != signal.SIGKILL:
+        assert "Interrupted" in errors
     assert "Traceback" not in errors
 
 

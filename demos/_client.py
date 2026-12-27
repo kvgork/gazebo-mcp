@@ -13,6 +13,7 @@ from mcp.client.stdio import stdio_client
 
 HERE = Path(__file__).resolve().parent
 SERVER = HERE.parent / "run_mcp.sh"
+CLEAN_UP_S = 30
 
 
 class DemoFailed(Exception):
@@ -97,18 +98,46 @@ async def _session(demo, world: str, log) -> None:
         raise failure
 
 
+class Interrupted(Exception):
+    """The demo got Ctrl+C or a kill."""
+
+
+async def _until_interrupted(session) -> None:
+    """
+    Await ``session``; the first Ctrl+C or kill cancels it, so that the world is stopped.
+
+    ``pixi run`` passes on a signal that the terminal also sends, so it comes twice.
+    A second one must not interrupt the clean-up.
+    """
+    loop, task, signals = asyncio.get_running_loop(), asyncio.current_task(), []
+
+    def interrupt():
+        signals.append(1)
+        if len(signals) == 1:
+            task.cancel()
+            # Should the clean-up hang: the server and the bridge stop when this ends.
+            loop.call_later(CLEAN_UP_S, os._exit, 130)
+
+    for number in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(number, interrupt)
+    try:
+        await session
+    except (Exception, asyncio.CancelledError):
+        if signals:
+            raise Interrupted from None
+        raise
+
+
 def run(demo, world: str) -> None:
     """Run ``demo(sim)`` in ``worlds/<world>``, stop the world, and exit 1 on a failure."""
     isolate()
-    # Treat a kill like Ctrl+C, so that the world is stopped.
-    signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
     log = tempfile.NamedTemporaryFile(
         mode="w", prefix="gazebo_mcp_demo_", suffix=".log", delete=False
     )
     try:
         with log:
-            asyncio.run(_session(demo, world, log))
-    except KeyboardInterrupt:
+            asyncio.run(_until_interrupted(_session(demo, world, log)))
+    except Interrupted:
         print(f"Interrupted. Server log: {log.name}", file=sys.stderr)
         sys.exit(130)
     except Exception as failure:

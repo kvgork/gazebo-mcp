@@ -235,12 +235,17 @@ def test_a_server_that_does_not_start_is_named(client, monkeypatch, capsys):
     assert code == 1 and "FAILED: ConnectionError()" in errors
 
 
-def test_ctrl_c_stops_the_world(client, monkeypatch, capsys):
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
+def test_an_interrupt_that_comes_twice_still_stops_the_world(client, monkeypatch, capsys, signum):
     called = fake_server(monkeypatch, client, "modern")
 
     async def demo(sim):
-        signal.raise_signal(signal.SIGTERM)  # run() turns it into SIGINT
-        await anyio.sleep(5)
+        signal.raise_signal(signum)
+        try:
+            await anyio.sleep(5)
+        finally:
+            signal.raise_signal(signum)  # during the clean-up
+            await anyio.sleep(0.05)
 
     code, errors = failed_run(client, capsys, demo)
     assert code == 130 and "Interrupted" in errors
