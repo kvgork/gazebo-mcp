@@ -4,12 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-27
+
+A cleanup release: tool names and schemas are the same as in 0.4.1. It also fixes
+three bugs in the server and has new demos.
 
 ### Breaking changes
 
-The next release is 0.5.0. Code that imports the package can break; tool names
-and schemas are unchanged. Removed, all unused by the server:
+Code that imports the package can break. Removed, all unused by the server:
 
 - Modules `gazebo_mcp.config`, `gazebo_mcp.utils.profiler` and
   `gazebo_mcp.bridge.world_provisioner`.
@@ -56,6 +58,12 @@ and schemas are unchanged. Removed, all unused by the server:
 - Three demos that use the MCP tools, with a guide in `demos/README.md`.
 - `scripts/check_docs.py`, which finds broken links and file names in the docs.
 - `docs/legacy-tools.md` and `docs/guides/actuation-safety.md`.
+
+### Known limitations
+
+- Two unanswered `gz` calls in a row still give an error.
+- Simulations in one `ROS_DOMAIN_ID` receive each other's joint commands when their
+  models have the same name.
 
 ## [0.4.1] - 2026-12-27
 
@@ -355,6 +363,7 @@ into this entry.
 
 - Initial tagged release.
 
+[0.5.0]: https://github.com/kvgork/gazebo-mcp/releases/tag/v0.5.0
 [0.4.1]: https://github.com/kvgork/gazebo-mcp/releases/tag/v0.4.1
 [0.4.0]: https://github.com/kvgork/gazebo-mcp/releases/tag/v0.4.0
 [0.1.0]: https://github.com/kvgork/gazebo-mcp/releases/tag/v0.1.0
