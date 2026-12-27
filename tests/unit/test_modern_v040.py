@@ -1375,3 +1375,35 @@ def test_a_step_is_not_repeated_when_its_effect_is_unknown(gz, clock, adapter, m
     with pytest.raises(GazeboServiceError):
         run(adapter.step(100, W))
     assert len(calls) == 1
+
+
+def test_the_message_of_the_last_step_can_still_say_running(gz, clock, adapter, monkeypatch):
+    real, last = gz_cli.world_stats, []
+
+    def world_stats(world, timeout=3.0):
+        stats = real(world, timeout)
+        if stats["iterations"] == 1100 and not last:
+            last.append(stats)
+            return {**stats, "paused": False}
+        return stats
+
+    monkeypatch.setattr(gz_cli, "world_stats", world_stats)
+    result = run(adapter.step(100, W))
+    assert last and result["paused"] is True and result["iterations"] == 1100
+
+
+def test_a_late_first_step_request_is_reported_as_overshoot(gz, clock, adapter, monkeypatch):
+    """The world runs the first request only after the second one was sent."""
+    real, sent = gz.world_control, []
+
+    def world_control(world, **request):
+        sent.append(request)
+        if len(sent) == 1:
+            return False
+        gz.chunk = 100
+        real(world, **sent[0])
+        return real(world, **request)
+
+    monkeypatch.setattr(gz_cli, "world_control", world_control)
+    result = run(adapter.step(100, W))
+    assert result["iterations"] == 1200 and result["overshoot"] == 100

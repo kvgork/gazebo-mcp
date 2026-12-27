@@ -53,8 +53,15 @@ class Gazebo:
 
 
 def isolate() -> None:
-    """Keep this Gazebo apart from any other one; the server inherits the environment."""
-    os.environ.setdefault("GZ_PARTITION", f"gazebo_mcp_demo_{os.getpid()}")
+    """
+    Keep this Gazebo apart from any other one; the server inherits the environment.
+
+    A ROS_DOMAIN_ID alone is not kept: many people set one in their shell, and two
+    demos in one domain would drive each other's robots.
+    """
+    if "GZ_PARTITION" not in os.environ:
+        os.environ["GZ_PARTITION"] = f"gazebo_mcp_demo_{os.getpid()}"
+        os.environ["ROS_DOMAIN_ID"] = str(1 + os.getpid() % 100)
     os.environ.setdefault("ROS_DOMAIN_ID", str(1 + os.getpid() % 100))
     os.environ.setdefault("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST")
 

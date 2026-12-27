@@ -104,6 +104,11 @@ backend and for legacy tools too.
   It is not queued.
 - **Duration.** `actuate_wrench` does not honour `duration`. A wrench acts for one
   physics step, or with `persistent=true` until you clear it.
+- **Delivery.** A command is sent once. `applied: true` means that something listens,
+  not that the command had an effect. Check that with `world_step_observe`.
+- **Isolation.** Everything in one `ROS_DOMAIN_ID` shares the command topics. Two
+  simulations with the same model name in one domain receive each other's commands,
+  even with different `GZ_PARTITION`s: give each its own domain.
 
 ## Sensor resources: notify, then read
 

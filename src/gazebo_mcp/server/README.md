@@ -106,9 +106,11 @@ gz sim 8.10 (December 2026).
    `]` (ROS to Gazebo) or `@` (both), then the gz type. One malformed argument makes
    it exit and bridge nothing. It also empties the frame names of `Pose_V`, so poses
    are read with `gz`. (Noted July 2026.)
-9. About one `gz` call in a thousand gets no answer although Gazebo is healthy. Reads
-   are asked again once. A step or reset is only sent again when the world statistics
-   show that the first request had no effect.
+9. One `gz` call in about 200 to 1000 gets no answer although Gazebo is healthy, also
+   when its traffic stays on the loopback interface. World, scene, pose and topic
+   reads are asked again once; sensor samples, camera frames and `gz param` are not. A
+   step is only sent again when the iterations have not moved. If the first request
+   was merely late, both run, and the result reports the extra steps as `overshoot`.
 10. The `sim_interfaces` backend needs `ros2 launch ros_gz_sim gz_server.launch.py
     world_sdf_file:=/path/to/world.sdf use_composition:=True create_own_container:=True`.
     While paused, it applies spawn, set and delete commands only at the next step.

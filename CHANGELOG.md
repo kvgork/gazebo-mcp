@@ -45,8 +45,9 @@ and schemas are unchanged. Removed, all unused by the server:
 ### Fixed
 
 - The server no longer reports `GAZEBO_NOT_RUNNING` or a refused step when a single
-  query to a healthy Gazebo gets lost, which happens about once in a thousand. It
-  asks once more, and never does a step twice.
+  query to a healthy Gazebo gets lost, which happens a few times in a thousand. It
+  asks once more, and sends a step again only if the world has not moved.
+- A finished step no longer now and then returns `paused: false` for a paused world.
 - `actuate_joint` with `mode="pos"` refuses NaN and infinite values, as the other
   modes already did.
 

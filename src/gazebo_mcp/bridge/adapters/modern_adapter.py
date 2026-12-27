@@ -228,22 +228,22 @@ class ModernGazeboAdapter(GazeboInterface):
         answer = await self._cli(fn, *args, **kwargs)
         return await self._cli(fn, *args, **kwargs) if answer is None else answer
 
-    async def _control(self, world: str, happened, **request) -> bool:
+    async def _control(self, world: str, happened, **request) -> int:
         """
         A world control request that survives one lost request or reply.
 
-        Before asking again, ``happened(stats)`` tells whether the first request was
-        carried out after all, so that no step is done twice.
+        It is only sent again when ``happened(stats)`` is false: the first request had
+        no effect so far. Returns how often it was sent, or 0 when it failed.
         """
-        for _ in range(2):
+        for sent in (1, 2):
             if await self._cli(gz_cli.world_control, world, **request):
-                return True
+                return sent
             stats = await self._read(gz_cli.world_stats, world)
             if stats is None:
-                return False
+                return 0
             if happened(stats):
-                return True
-        return False
+                return sent
+        return 0
 
     def _require_gz(self) -> None:
         if gz_cli.gz_bin() is None:
@@ -261,7 +261,7 @@ class ModernGazeboAdapter(GazeboInterface):
             stats = await self._cli(gz_cli.world_stats, world)
             if stats is not None:
                 return stats
-            raise GazeboTimeoutError(f"read statistics of world '{world}'", 3.0)
+            raise GazeboTimeoutError(f"read statistics of world '{world}'", 2 * 3.0)
         if worlds:
             raise WorldNotFoundError(world, worlds)
         raise GazeboNotRunningError(f"No running Gazebo world '{world}' found")
@@ -282,7 +282,7 @@ class ModernGazeboAdapter(GazeboInterface):
         """All gz topics; a running world always has some, so none means a failed read."""
         topics = await self._read(gz_cli.topic_list, timeout=TOPIC_LIST_TIMEOUT_S)
         if not topics:
-            raise GazeboTimeoutError("list topics", TOPIC_LIST_TIMEOUT_S)
+            raise GazeboTimeoutError("list topics", 2 * TOPIC_LIST_TIMEOUT_S)
         return topics
 
     # Helper conversion methods
@@ -741,7 +741,7 @@ class ModernGazeboAdapter(GazeboInterface):
     async def _gz_topic_info(self, topic: str) -> dict[str, bool]:
         info = await self._read(gz_cli.topic_info, topic, TOPIC_INFO_TIMEOUT_S)
         if info is None:
-            raise GazeboTimeoutError(f"look up topic '{topic}'", TOPIC_INFO_TIMEOUT_S)
+            raise GazeboTimeoutError(f"look up topic '{topic}'", 2 * TOPIC_INFO_TIMEOUT_S)
         return info
 
     async def _connected_publisher(self, topic: str, msg_type):
@@ -1114,10 +1114,14 @@ class ModernGazeboAdapter(GazeboInterface):
 
     async def _advance(self, world: str, baseline: int, steps: int, deadline: float) -> dict:
         """Send ``multi_step`` to a paused world and wait until it is done."""
-        if not await self._control(
+        sent = await self._control(
             world, lambda now: now["iterations"] > baseline, pause=True, multi_step=steps
-        ):
-            raise GazeboServiceError("step", f"World '{world}' did not accept the step request")
+        )
+        if not sent:
+            raise GazeboServiceError(
+                "step",
+                f"World '{world}' did not confirm the step request; it may still execute it",
+            )
         progressed = _clock()
         reached = baseline
         while True:
@@ -1126,6 +1130,13 @@ class ModernGazeboAdapter(GazeboInterface):
             if stats is not None and stats["iterations"] > reached:
                 reached, progressed = stats["iterations"], now
             if stats is not None and reached >= baseline + steps:
+                if not stats["paused"]:
+                    # The message of the last step can still say that the world runs.
+                    await asyncio.sleep(POLL_INTERVAL_S)
+                    stats = await self._read(gz_cli.world_stats, world) or stats
+                if sent > 1:
+                    # Had the first request only been late, both run: count all steps.
+                    stats = await self._settle_paused(world, stats, deadline)
                 return stats
             if now - progressed >= STEP_STALL_S or now >= deadline:
                 raise StepIncompleteError(steps, reached - baseline)
@@ -1229,7 +1240,7 @@ class ModernGazeboAdapter(GazeboInterface):
             gz_cli.contact_topics, world, model, timeout=TOPIC_LIST_TIMEOUT_S
         )
         if topics is None:
-            raise GazeboTimeoutError("list topics", TOPIC_LIST_TIMEOUT_S)
+            raise GazeboTimeoutError("list topics", 2 * TOPIC_LIST_TIMEOUT_S)
         return topics
 
     async def _read_contacts(

@@ -16,8 +16,8 @@ You need x86-64 Linux and [pixi](https://pixi.sh). Run once, from the repository
 It installs the pixi `sim` environment with Gazebo and ROS 2 (about 1 GB to
 download). The camera in the first demo needs a GPU or software OpenGL.
 
-Each demo uses its own `GZ_PARTITION` and `ROS_DOMAIN_ID` unless you set them, so it
-stays apart from a Gazebo you already have running. It starts its world paused: time
+Each demo uses its own `GZ_PARTITION` and `ROS_DOMAIN_ID`, so it stays apart from a
+Gazebo you already have running. To choose them yourself, set both. It starts its world paused: time
 only moves when the demo steps it. In the worlds here one step is 1 ms.
 
 ## 1. First world
@@ -99,7 +99,7 @@ pixi run -e sim python demos/obstacle_course.py
 ```
 
 A robot with two driven wheels goes from (0, 0) to (6, 0), around two walls. This
-demo takes several minutes: about five on a busy machine.
+demo takes several minutes: about five.
 
 ```
 > world_start
@@ -116,11 +116,12 @@ driving: one world_step_observe per tick, actuate_joint when a speed changes
   tick  30: x =  4.78, y =  0.67
   tick  35: x =  5.88, y =  0.08
   reached waypoint (6.0, 0.0)
-  ok   the robot stopped 0.14 m from the goal (6.0, 0.0)
-  ok   passed the first wall at y = -1.1
+  ok   the robot is 0.14 m from the goal (6.0, 0.0)
+  ok   it stands still: it moved 0.000 m in the last tick
+  ok   passed the first wall at y = -1.10
   ok   passed the second wall at y = 1.04
-  ok   touched a wall in 0 of 37 observations
-  ok   touched the ground in 37 of 37 observations, so the sensors work
+  ok   touched a wall in 0 of 38 observations
+  ok   touched the ground in 38 of 38 observations, so contacts are reported
   ok   longest move in one tick: 0.25 m, so it never jumped
 > world_stop
 PASSED

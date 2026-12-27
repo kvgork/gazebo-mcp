@@ -178,7 +178,7 @@ def enforce_joint(
     - any other mode: passthrough (mode validation lives in the tool layer).
 
     With ``cfg.strict_bounds`` True, raises :class:`ActuationBoundsExceeded`
-    instead of clamping. A value that is not finite is always refused.
+    instead of clamping. In every known mode, a value that is not finite is refused.
     """
     v = float(value)
     if mode == "pos":

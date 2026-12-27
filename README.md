@@ -213,7 +213,7 @@ Set them in the environment of the server.
 | `GAZEBO_MCP_ALLOW_LIFECYCLE` | `1` registers the lifecycle tools over HTTP |
 | `GAZEBO_MCP_ALLOWED_HOSTS` | Extra `Host` header values accepted over HTTP, comma separated |
 | `GAZEBO_MCP_PIXI_ENV` | pixi environment used by `run_mcp.sh` (default `sim`) |
-| `GZ_PARTITION` | Recommended: set a unique value so the server only sees its own simulators |
+| `GZ_PARTITION`, `ROS_DOMAIN_ID` | Recommended: set unique values so the server only sees its own simulators and robots |
 | `GAZEBO_STRICT_BACKEND`, `GAZEBO_OWN_WORLD`, `GAZEBO_STEP_SIZE`, `GAZEBO_RTF` | No effect; kept for compatibility. An invalid step size or real-time factor is still rejected |
 
 The default pixi environment (`pixi install` without `-e`) has no `gz`: the modern

@@ -8,6 +8,7 @@ import ast
 import contextlib
 import json
 import math
+import os
 import signal
 import tempfile
 import xml.etree.ElementTree as ET
@@ -312,3 +313,21 @@ def test_every_check_of_the_drive_can_fail(client, monkeypatch):
             path = [(x, y if x < 2.5 else abs(y)) for x, y in path]
         with pytest.raises(client.DemoFailed, match=message):
             drive_along(client, monkeypatch, path)
+
+
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [
+        ({}, False),
+        ({"ROS_DOMAIN_ID": "142"}, False),  # from the user's shell, shared by every demo
+        ({"ROS_DOMAIN_ID": "142", "GZ_PARTITION": "mine"}, True),
+    ],
+)
+def test_a_demo_gets_its_own_ros_domain(client, monkeypatch, given, kept):
+    for name in ("GZ_PARTITION", "ROS_DOMAIN_ID"):
+        monkeypatch.delenv(name)
+    for name, value in given.items():
+        monkeypatch.setenv(name, value)
+    client.isolate()
+    assert (os.environ["ROS_DOMAIN_ID"] == "142") is kept
+    assert (os.environ["GZ_PARTITION"] == "mine") is kept
