@@ -47,7 +47,8 @@ GZ_PARTITION=<unique> ROS_DOMAIN_ID=<1..100> ROS_AUTOMATIC_DISCOVERY_RANGE=LOCAL
   pixi run -e full pytest --with-gazebo -m gazebo -q <file> --timeout=120
 ```
 
-The demo tests take longer: use `--timeout=300` for `test_demos_live.py`.
+The demo tests take longer: use `--timeout=300` for `test_demos_live.py`. That file
+took 13 minutes on a busy machine.
 
 - Stop a `gz` that you started by hand with SIGTERM, not SIGKILL: stale gz-transport
   state can block the next start.
