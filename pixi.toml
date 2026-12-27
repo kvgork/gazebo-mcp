@@ -72,7 +72,7 @@ mypy = ">=1.5.0"
 
 [feature.dev.tasks]
 test = "pytest"
-lint = "ruff check src tests"
+lint = "ruff check ."
 
 [environments]
 # `pixi install`           -> default (server only)
