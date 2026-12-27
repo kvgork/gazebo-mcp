@@ -110,7 +110,8 @@ gz sim 8.10 (December 2026).
    when its traffic stays on the loopback interface. World, scene, pose and topic
    reads are asked again once; sensor samples, camera frames and `gz param` are not. A
    step is only sent again when the iterations have not moved. If the first request
-   was merely late, both run, and the result reports the extra steps as `overshoot`.
+   was merely late, both run, and the result normally
+   reports the extra steps as `overshoot`.
 10. The `sim_interfaces` backend needs `ros2 launch ros_gz_sim gz_server.launch.py
     world_sdf_file:=/path/to/world.sdf use_composition:=True create_own_container:=True`.
     While paused, it applies spawn, set and delete commands only at the next step.
