@@ -11,8 +11,7 @@ Bring-up (mirrors .agent-state/.../preal-artifacts/preal_roundtrip.py, the
 manual probe that first verified this): a headless ``gz sim -s`` world plus the
 ``ros_gz`` ``parameter_bridge`` bridging the 4 world services + the pose topic.
 Bridge arg syntax is the FULL ``topic@ROS_type[GZ_type`` form — a single
-malformed arg makes ``parameter_bridge`` print usage and exit (the bug fixed in
-``gazebo_bridge.launch.py``).
+malformed arg makes ``parameter_bridge`` print usage and exit.
 
 Two live bugs this test guards against regressing:
   1. bridge bring-up dying on malformed topic args (services never appear);

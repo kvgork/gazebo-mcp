@@ -47,8 +47,6 @@ def pause_simulation(
     """
     Pause Gazebo physics simulation.
 
-    UPDATED (Phase 1B): Added world parameter for multi-world Modern Gazebo support.
-
     Args:
         timeout: Service call timeout (seconds)
         world: Target world name (Modern Gazebo only, default: the configured world)
@@ -119,8 +117,6 @@ def unpause_simulation(
 ) -> OperationResult:
     """
     Unpause Gazebo physics simulation.
-
-    UPDATED (Phase 1B): Added world parameter for multi-world Modern Gazebo support.
 
     Args:
         timeout: Service call timeout (seconds)
@@ -199,8 +195,6 @@ def reset_simulation(
     - All model poses to initial positions
     - Simulation time to 0
     - Physics state
-
-    UPDATED (Phase 1B): Added world parameter for multi-world Modern Gazebo support.
 
     Args:
         timeout: Service call timeout (seconds)

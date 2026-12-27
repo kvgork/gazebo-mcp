@@ -18,7 +18,6 @@ import sys
 import time
 from contextlib import contextmanager
 from datetime import datetime
-from pathlib import Path
 
 # Configure root logger:
 logging.basicConfig(
@@ -172,15 +171,6 @@ class GazeboMCPLogger:
         """Log model-related event."""
         self.info(f"Model {event}", model_name=model_name, **details)
 
-    def log_sensor_event(self, event: str, sensor_name: str, **details):
-        """Log sensor-related event."""
-        self.info(f"Sensor {event}", sensor_name=sensor_name, **details)
-
-    def log_world_event(self, event: str, world_name: str, **details):
-        """Log world-related event."""
-        self.info(f"World {event}", world_name=world_name, **details)
-
-
 class JSONFormatter(logging.Formatter):
     """
     JSON formatter for structured logging.
@@ -246,73 +236,6 @@ def get_logger(
         )
 
     return _loggers[name]
-
-
-def set_global_log_level(level: int):
-    """
-    Set log level for all existing loggers.
-
-    Args:
-        level: Logging level (logging.DEBUG, logging.INFO, etc.)
-
-    Example:
-        >>> set_global_log_level(logging.DEBUG)  # Enable debug logging
-    """
-    for logger in _loggers.values():
-        logger.logger.setLevel(level)
-
-
-def configure_file_logging(log_dir: str, json_format: bool = False):
-    """
-    Configure file logging for all loggers.
-
-    Args:
-        log_dir: Directory for log files
-        json_format: Use JSON formatting
-
-    Example:
-        >>> configure_file_logging("/var/log/gazebo_mcp", json_format=True)
-    """
-    log_path = Path(log_dir)
-    log_path.mkdir(parents=True, exist_ok=True)
-
-    # Create log file with timestamp:
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_file = log_path / f"gazebo_mcp_{timestamp}.log"
-
-    # Update all existing loggers:
-    for logger in _loggers.values():
-        file_handler = logging.FileHandler(str(log_file))
-
-        if json_format:
-            file_handler.setFormatter(JSONFormatter())
-        else:
-            file_handler.setFormatter(logging.Formatter(
-                '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-            ))
-
-        logger.logger.addHandler(file_handler)
-
-
-# Convenience function for timing code blocks:
-@contextmanager
-def timed_operation(logger: GazeboMCPLogger, operation_name: str, **context):
-    """
-    Convenience context manager for timing operations.
-
-    Args:
-        logger: Logger instance
-        operation_name: Name of the operation
-        **context: Additional context to log
-
-    Example:
-        >>> logger = get_logger("model_management")
-        >>> with timed_operation(logger, "spawn_model", model="turtlebot3"):
-        ...     # Do work
-        ...     pass
-    """
-    with logger.operation(operation_name, **context):
-        yield
 
 
 # Example usage:

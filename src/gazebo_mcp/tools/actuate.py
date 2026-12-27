@@ -23,11 +23,7 @@ against the model manifest BEFORE touching the bridge:
 Manifest resolution (first hit wins):
   1. ``GazeboConfig.from_environment().model_manifest`` env override, if set.
   2. PACKAGE DATA ``gazebo_mcp/data/jetank_manifest.json`` resolved via
-     ``importlib.resources`` — wheel-safe, works when installed into
-     site-packages where the repo ``models/`` dir is absent.
-  3. The in-repo human-facing asset ``<repo>/models/jetank/manifest.json``
-     resolved from this file's location (``Path(__file__).resolve().parents[3]``)
-     as a fallback for editable / source checkouts.
+     ``importlib.resources``, which works in a source checkout and a wheel.
 The loaded manifest is cached at module level keyed by source path;
 ``_reset_manifest_cache()`` clears it (used by tests).
 """
@@ -47,13 +43,6 @@ _logger = get_logger("actuate_tools")
 
 _ACTUATE_OP_FAILED = "ACTUATE_OP_FAILED"
 
-# Repo root is three levels up from this file:
-#   <repo>/src/gazebo_mcp/tools/actuate.py -> parents[3] == <repo>
-# This path resolves OUTSIDE site-packages when the package is installed as a
-# wheel, so it is only a SOURCE-CHECKOUT fallback — the wheel-safe path is the
-# package-data manifest resolved via importlib.resources (see _manifest_path).
-_REPO_MANIFEST = Path(__file__).resolve().parents[3] / "models" / "jetank" / "manifest.json"
-
 # Module-level cache: maps the resolved manifest path -> parsed dict. Caching by
 # path (rather than a bare bool) keeps the cache correct if the configured path
 # changes between calls (e.g. across tests that set GAZEBO_MODEL_MANIFEST).
@@ -65,32 +54,26 @@ def _packaged_manifest_path() -> Path | None:
 
     Uses ``importlib.resources.files`` so it resolves correctly whether the
     package is an editable source checkout OR installed into site-packages as a
-    wheel (where the repo ``models/`` dir does not ship). Non-throwing: any
-    lookup error yields None so we fall through to the repo asset.
+    wheel. Non-throwing: any lookup error yields None.
     """
     try:
         res = _resource_files("gazebo_mcp").joinpath("data/jetank_manifest.json")
         path = Path(str(res))
         return path if path.is_file() else None
-    except Exception:  # noqa: BLE001 — degrade to the repo-asset fallback
+    except Exception:  # noqa: BLE001 — degrade to no manifest
         return None
 
 
-def _manifest_path() -> Path:
-    """Resolve the manifest path (first hit wins): env override -> package data
-    -> in-repo asset.
+def _manifest_path() -> Path | None:
+    """Resolve the manifest path (first hit wins): env override -> package data.
 
     The env override always wins so operators can point at a custom manifest.
-    Otherwise the wheel-safe package-data copy is preferred, falling back to the
-    human-facing repo asset for source checkouts that have not shipped data/.
+    Returns None if there is no override and the package-data copy is absent.
     """
     configured = GazeboConfig.from_environment().model_manifest
     if configured:
         return Path(configured)
-    packaged = _packaged_manifest_path()
-    if packaged is not None:
-        return packaged
-    return _REPO_MANIFEST
+    return _packaged_manifest_path()
 
 
 def _load_manifest() -> dict:

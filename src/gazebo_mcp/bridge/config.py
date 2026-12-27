@@ -57,13 +57,11 @@ class GazeboConfig:
             backend: Gazebo backend to use (reads from env if None)
             world_name: Default world name
             timeout: Service call timeout in seconds
-            own_world: If True, the bridge provisions and owns its own world
-                (OWN mode); if False, it attaches to an externally-launched
-                world (ATTACH mode). Reads GAZEBO_OWN_WORLD when default.
-            step_size: Physics step size in seconds (max_step_size).
-            rtf: Target real-time factor for the provisioned world.
-            model_manifest: Optional path to a JSON manifest describing models
-                to pre-spawn into a provisioned world (None = none).
+            own_world: Stored, but has no effect.
+            step_size: Checked to be positive, but has no effect.
+            rtf: Checked to be positive, but has no effect.
+            model_manifest: Path of a JSON file with the joints and limits of
+                your models (None = the file shipped with the package).
 
         Actuation-bounds (P5 hardening, keyword-only, backward compatible). These
         feed ``BoundsConfig.from_config`` and are enforced inside the bridge as a
@@ -123,7 +121,7 @@ class GazeboConfig:
 
         # Actuation-bounds caps must be non-negative (0 = maximally restrictive).
         # rate_limit_hz is DELIBERATELY EXCLUDED: <= 0 is the documented "rate
-        # limiting disabled" sentinel (see RateLimiter + p5-hardening.md §1.4),
+        # limiting disabled" sentinel (see RateLimiter + actuation-safety.md),
         # not an invalid value — rejecting it here would crash a legitimate
         # GAZEBO_RATE_LIMIT_HZ=0 / negative "disable" configuration.
         for _name in (
@@ -145,10 +143,11 @@ class GazeboConfig:
 
         Environment Variables:
         - GAZEBO_BACKEND, GAZEBO_WORLD_NAME, GAZEBO_TIMEOUT
-        - GAZEBO_OWN_WORLD: '1'/'true'/'yes' enables OWN mode (default: False)
-        - GAZEBO_STEP_SIZE: physics step size in seconds (default: 0.001)
-        - GAZEBO_RTF: target real-time factor (default: 1.0)
-        - GAZEBO_MODEL_MANIFEST: path to a JSON model manifest (default: None)
+        - GAZEBO_OWN_WORLD: has no effect (default: False)
+        - GAZEBO_STEP_SIZE: has no effect, but must be a positive number (default: 0.001)
+        - GAZEBO_RTF: has no effect, but must be a positive number (default: 1.0)
+        - GAZEBO_MODEL_MANIFEST: path of a JSON file with the joints and limits of
+          your models (default: the file shipped with the package)
         - GAZEBO_MAX_FORCE_N: |force| magnitude cap in N (default: 1000)
         - GAZEBO_MAX_TORQUE_NM: |torque| magnitude cap in N·m (default: 500)
         - GAZEBO_MAX_JOINT_VELOCITY: |vel-mode| cap (default: 10)

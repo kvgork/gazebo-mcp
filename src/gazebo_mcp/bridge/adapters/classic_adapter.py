@@ -79,7 +79,6 @@ class ClassicGazeboAdapter(GazeboInterface):
         self._spawn_client = None
         self._delete_client = None
         self._set_state_client = None
-        self._get_world_properties_client = None
         self._pause_client = None
         self._unpause_client = None
         self._reset_simulation_client = None

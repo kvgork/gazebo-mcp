@@ -17,7 +17,7 @@ AND pre-handler validation from the same inferred ``arg_model``, restoring array
 item typing also tightens ``tools/call`` validation to that item type — a
 deliberate trade-off favouring schema fidelity + standard JSON-RPC validation
 over the legacy rich-``OperationResult``-on-bad-type. See
-``src/gazebo_mcp/server/legacy_mount.py`` and plan §P3 STATUS.
+``src/gazebo_mcp/server/legacy_mount.py``.
 """
 
 import anyio

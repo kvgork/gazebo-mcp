@@ -225,11 +225,11 @@ class GazeboInterface(ABC):
         """
         pass
 
-    # --- Simulation timing/physics control (added in P0 of the evolution plan) ---
-    # These are NON-abstract with a NotImplementedError default so existing
-    # adapters remain instantiable; backends implement them incrementally.
-    # The mock backend implements all three; real backends land them in the
-    # sim-env slice (map to /control multi_step, /set_physics, and reset seed).
+    # --- Simulation timing/physics control ---
+    # These are NON-abstract with a NotImplementedError default, so an adapter
+    # only implements what its backend can do. The mock and modern backends
+    # implement all three (modern only logs the seed); sim_interfaces
+    # implements step().
 
     async def step(
         self, steps: int = 1, world: str = "default", progress_cb=None
@@ -289,7 +289,7 @@ class GazeboInterface(ABC):
             f"seed() not implemented for backend '{self.get_backend_name()}'"
         )
 
-    # --- Actuation: wrench + joint commanding (added in P1 of the evolution plan) ---
+    # --- Actuation: wrench + joint commanding ---
     # NON-abstract with NotImplementedError defaults so existing adapters remain
     # instantiable; backends implement them incrementally. The mock backend
     # records and integrates them; the modern backend publishes the real topics
@@ -398,7 +398,7 @@ class GazeboInterface(ABC):
             f"command_joint_trajectory() not implemented for backend '{self.get_backend_name()}'"
         )
 
-    # --- Sensors + parameters (added in P2 of the evolution plan) ---
+    # --- Sensors + parameters ---
     # NON-abstract with NotImplementedError defaults so existing adapters remain
     # instantiable; backends implement them incrementally. The mock backend
     # serves deterministic fixtures; the modern backend reads the live graph

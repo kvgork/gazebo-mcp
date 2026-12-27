@@ -457,19 +457,6 @@ def normalize_angle(angle: float) -> float:
     return normalized
 
 
-def wrap_to_pi(angle: float) -> float:
-    """
-    Alias for normalize_angle.
-
-    Args:
-        angle: Angle in radians
-
-    Returns:
-        Angle wrapped to [-π, π]
-    """
-    return normalize_angle(angle)
-
-
 def degrees_to_radians(degrees: float) -> float:
     """
     Convert degrees to radians.
