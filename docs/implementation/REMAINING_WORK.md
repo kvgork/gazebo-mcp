@@ -79,3 +79,11 @@ Finished and abandoned plans were removed. Read one with `git show 19a4644:docs/
   release.
 - Reading the real-time factor setting back from Gazebo (not possible today).
 - Joint force commands and joint trajectories that really move a joint.
+
+## Rare cases found in the v0.5.0 review
+
+- After a step request was sent twice, `_advance` waits for the world to stand still.
+  If the deadline passes meanwhile, the step fails with "still advancing" although all
+  steps ran, and the error does not say how many.
+- Demos: Ctrl+C during the clean-up prints only `Interrupted`, not an earlier failure.
+  The forced exit after 30 s prints nothing.

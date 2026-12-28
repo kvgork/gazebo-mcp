@@ -17,7 +17,8 @@ It installs the pixi `sim` environment with Gazebo and ROS 2 (about 1 GB to
 download). The camera in the first demo needs a GPU or software OpenGL.
 
 Each demo uses its own `GZ_PARTITION` and `ROS_DOMAIN_ID`, so it stays apart from a
-Gazebo you already have running. To choose them yourself, set both. It starts its world paused: time
+Gazebo you already have running. To choose them yourself, set
+both: with only `GZ_PARTITION` set, a `ROS_DOMAIN_ID` from your shell is used too. It starts its world paused: time
 only moves when the demo steps it. In the worlds here one step is 1 ms.
 
 ## 1. First world
